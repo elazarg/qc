@@ -44,6 +44,10 @@ GLYPH = {
     "search": "",                          # a magnifying glass, before a line that filters a list
     "heard": "", "muted": "",    # the guitar heard through the selected sound, or muted
     "once": "",                         # play the phrase once through
+    "shape": "",                        # a palette: the sound's qualities, shaped by hand
+    "sounds": "",                       # a shelf of books: every sound kept, and what is on the unit
+    "guitar": "",                       # a microphone: what comes in from the guitar
+    "difference": "",                   # two squares over each other: B laid over A
 }
 
 

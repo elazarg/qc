@@ -34,6 +34,15 @@ class InstrumentChooser(tk.Frame):
         self.picture.pack(side="left")
         self.name = tk.Label(self, bg=TILE, fg=INK, font=(FONT, 12, "bold"), padx=8)
         self.name.pack(side="left")
+        # The pickup setting the next take is played on, as the blade's positions with the one in use filled
+        # (`show_setting`); its name is said on hover, and a click opens where it is chosen.
+        self.setting = tk.Label(self, bg=TILE, fg=SOFT, font=(FONT, 9), padx=4)
+        self.setting.words = ""
+        self.setting.bind("<Enter>", lambda _: self.setting_hint(True))
+        self.setting.bind("<Leave>", lambda _: self.setting_hint(False))
+        self.setting.bind("<ButtonRelease-1>", lambda _: self.open_setting and self.open_setting())
+        self.open_setting = None
+        self.setting_shown = None
         self.arrow = tk.Label(self, text="▾", bg=TILE, fg=SOFT, font=(FONT, 12))
         self.arrow.pack(side="left")
         for widget in (self, self.picture, self.name, self.arrow):
@@ -41,6 +50,26 @@ class InstrumentChooser(tk.Frame):
         self.bind("<Destroy>", lambda event: event.widget is self and self.close(), add="+")
         self.watching = False       # whether clicks elsewhere in the window are watched, to close the list
         self.refresh()
+
+    def show_setting(self, positions, at, words):
+        """Dots for the blade's `positions`, the one at index `at` filled, `words` said on hover; none when
+        there is no choice to show (one position, or no setting chosen)."""
+        if len(positions) < 2 or at is None:
+            self.setting.pack_forget()
+            return
+        self.setting.configure(text=" ".join("●" if index == at else "○" for index in range(len(positions))))
+        self.setting.words = words
+        if not self.setting.winfo_manager():
+            self.setting.pack(side="left", before=self.arrow)
+
+    def setting_hint(self, on):
+        from lab.desk.hints import words_beside
+
+        if self.setting_shown is not None:
+            self.setting_shown.destroy()
+            self.setting_shown = None
+        if on and self.setting.words:
+            self.setting_shown = words_beside(self.setting, self.setting.words)
 
     def record(self, name):
         """An instrument's record; one the list does not hold (a name kept from before) is taken as an electric."""

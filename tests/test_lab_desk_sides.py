@@ -31,7 +31,7 @@ class PanelSideTest(DeskCase):
                 self.assertEqual(str(letters[0].cget("fg")), SIDE[side])
         self.desk.toggle("History")
         head = self.desk.tray.winfo_children()[0]
-        self.assertEqual([label.cget("text") for label in head.winfo_children()], ["History"])
+        self.assertEqual([label.cget("text") for label in head.winfo_children()], ["Sounds"])  # a tab of it
 
     def test_shape_has_no_undo_of_its_own_and_the_desks_says_what_it_would_take_back(self):
         self.put("b", Sound("Rhythm", chain(PLEXI, V30), {"kind": "designed"}))
@@ -50,11 +50,31 @@ class PanelNamesTest(DeskCase):
     def test_the_open_panels_name_is_lit_and_goes_out_when_it_is_closed(self):
         from lab.desk.theme import INK, SUBTLE
 
-        self.desk.toggle("Chain")
-        lit = {name for name, opener in self.desk.openers.items() if str(opener.cget("fg")) == INK}
-        self.assertEqual(lit, {"Chain"})
-        self.desk.toggle("Chain")
+        def lit():
+            return {name for name, opener in self.desk.openers.items() if str(opener.cget("fg")) == INK}
+
+        self.desk.open_top("Shape")
+        self.assertEqual(lit(), {"Shape"})
+        self.desk.open_top("Shape")
         self.assertTrue(all(str(opener.cget("fg")) == SUBTLE for opener in self.desk.openers.values()))
+        self.desk.toggle("History")                     # the first tab of Sounds: Sounds is lit
+        self.assertEqual(lit(), {"Sounds"})
+        self.desk.open_top("Sounds")                    # and pressed, it closes
+        self.assertIsNone(self.desk.panel)
+        self.desk.open_top("Sounds")                    # opened again, on the tab last chosen
+        self.assertEqual(self.desk.panel, "History")
+        self.desk.toggle("Difference")                  # opened from its symbol between the tiles: that is lit
+        self.assertEqual(lit(), set())
+        self.assertEqual(str(self.desk.difference_link.cget("fg")), INK)
+
+    def test_the_top_row_names_four_panels_and_the_rest_open_where_their_subject_is(self):
+        self.assertEqual(list(self.desk.openers), ["Shape", "Sounds", "Guitar", "More"])
+        self.desk.difference_link.event_generate("<ButtonRelease-1>")
+        self.assertEqual(self.desk.panel, "Difference")
+        self.desk.choose_sounds("Presets")
+        self.assertEqual(self.desk.panel, "Sounds")
+        self.desk.choose_sounds("History")
+        self.assertEqual(self.desk.panel, "History")
 
     def test_what_was_measured_is_drawn_in_the_chain_panel_and_said_one_click_away(self):
         self.put("b", Sound("Rhythm", chain(PLEXI, V30), {"kind": "designed"}))

@@ -85,6 +85,20 @@ class PicturesTest(unittest.TestCase):
         self.assertNotEqual(flat[21][12], TILE)
 
 
+class SettingDotsTest(DeskCase):
+    def test_the_instrument_shows_the_blade_position_the_next_take_is_played_on(self):
+        dots = self.desk.chooser.setting
+        self.root.update()
+        self.assertFalse(dots.winfo_ismapped())              # no setting chosen: nothing to show
+        self.desk.choose_setting("Inner coils · Parallel")
+        self.desk.draw()
+        self.root.update()
+        self.assertEqual(dots.cget("text"), "○ ○ ○ ● ○")     # the Charvel's five, the fourth in use
+        self.assertEqual(dots.words, "Inner coils · Parallel")
+        dots.event_generate("<ButtonRelease-1>")
+        self.assertEqual(self.desk.panel, "Phrase")          # where the setting is chosen
+
+
 class ChooserTest(DeskCase):
     def click(self, widget):
         widget.event_generate("<ButtonPress-1>")
@@ -96,8 +110,8 @@ class ChooserTest(DeskCase):
         self.root.update()
         self.assertEqual(chooser.name.cget("text"), self.studio.state.instrument)
         self.assertEqual(chooser.name.cget("text"), "Charvel")
-        names = desk.names.winfo_children()
-        self.assertEqual(len(names), 8)
+        names = list(desk.openers.values())
+        self.assertEqual(len(names), 4)
         from tkinter import font
 
         def size(widget):

@@ -52,6 +52,11 @@ from lab.desk.theme import (ACCENT, CHOSEN, DARK, DIM, FAULT, FONT, GLYPH, INK, 
                             SUBTLE, TILE, block_glyph, icon_font, mix)
 
 PANELS = ("Shape", "Chain", "Difference", "Phrase", "Sounds", "History", "Guitar", "More")
+# The names in the top row, with their symbols. The other panels open where their subject is shown: Chain from a
+# tile's blocks, Phrase from the phrase strip, Difference from its symbol between the tiles, History as the first
+# tab of Sounds (every sound kept, beside the presets, IRs and captures on the unit).
+TOP = (("Shape", GLYPH["shape"]), ("Sounds", GLYPH["sounds"]), ("Guitar", GLYPH["guitar"]), ("More", ""))
+WITHIN = {"History": "Sounds"}          # a panel shown as a tab of a panel named in the top row
 SIDED = ("Shape", "Chain", "Sounds")       # panels that act on or show the sound on the selected side
 SCROLLED = ("Chain", "Difference", "Phrase", "Guitar", "More")      # panels built into a part that scrolls
 BADGE = 26                          # a tile's letter
@@ -272,17 +277,26 @@ class Desk:
         self.chooser = InstrumentChooser(top, instruments=self.studio.store.instruments,
                                          current=lambda: self.studio.state.instrument, choose=self.choose_instrument)
         self.chooser.pack(side="left")
+        self.chooser.open_setting = lambda: self.panel != "Phrase" and self.toggle("Phrase")
         # Where a suggestion of the instrument would be shown ("Are you using the Les Paul?", with a click to
         # take it): beside the chooser. Nothing guesses yet, so the frame holds nothing.
         self.suggestion = tk.Frame(top, bg=PAPER)
         self.suggestion.pack(side="left", padx=(8, 0))
         self.names = tk.Frame(top, bg=PAPER)        # the panels' names: not shown while the learning screen is on
         self.names.pack(side="right")
-        self.openers = {}               # the panels' names, by name: the open one is lit
-        for name in PANELS[::-1]:
-            opener = tk.Label(self.names, text=name, bg=PAPER, fg=SUBTLE, font=(FONT, 10), cursor="hand2", padx=6)
-            opener.pack(side="right")
-            opener.bind("<ButtonRelease-1>", lambda _, name=name: self.toggle(name))
+        self.openers = {}               # the top row's names, by name: the open one is lit
+        self.opener_symbols = {}
+        for name, glyph in TOP:
+            if glyph:
+                symbol = tk.Label(self.names, text=glyph, bg=PAPER, fg=SUBTLE, font=icon_font(12), cursor="hand2",
+                                  padx=0)
+                symbol.pack(side="left", padx=(10, 0))
+                symbol.bind("<ButtonRelease-1>", lambda _, name=name: self.open_top(name))
+                self.opener_symbols[name] = symbol
+            opener = tk.Label(self.names, text=name, bg=PAPER, fg=SUBTLE, font=(FONT, 10), cursor="hand2",
+                              padx=4 if glyph else 10)
+            opener.pack(side="left")
+            opener.bind("<ButtonRelease-1>", lambda _, name=name: self.open_top(name))
             self.openers[name] = opener
         self.search = DeskSearch(top, self.studio, self.search_items, self.open_search_hit)
 
@@ -380,6 +394,9 @@ class Desk:
                                  lambda: self.unable("blind") or ("Show which was which" if self.studio.state.blind
                                                                   else "Compare blind"))
         self.undo_link = symbol(GLYPH["undo"], lambda: self.studio.undo(), self.studio.undo_words)
+        self.difference_link = symbol(GLYPH["difference"], lambda: self.toggle("Difference"),
+                                      lambda: "Close the difference" if self.panel == "Difference"
+                                      else "How B differs from A")
 
         # Shown while the Levels tool's offset or mute is on: nothing else on the desk would say so.
         self.level_row = tk.Frame(main, bg=PAPER)
@@ -574,6 +591,10 @@ class Desk:
                                                                     else .2))
         self.draw_strip(sounds["b"])
         self.draw_scenes()
+        positions = (studio.store.instrument(state.instrument) or {}).get("settings") or []
+        held = (self.record_setting or "").split(" · ")[0]
+        self.chooser.show_setting(positions, positions.index(held) if held in positions else None,
+                                  self.record_setting or "")
         if self.panel and self.hosted is None and not self.dragging and self.drawn_from(sounds) != self.panel_key:
             self.fill_panel()
 
@@ -1032,11 +1053,25 @@ class Desk:
         self.tray.grid(row=0, column=1, sticky="ns", padx=(14, 0))
         self.fill_panel()
 
+    def open_top(self, name):
+        """A name of the top row pressed: its panel opens, or closes when it, or a tab of it, is open. Sounds opens
+        on the tab last chosen."""
+        if WITHIN.get(self.panel, self.panel) == name:
+            self.toggle(self.panel)
+        else:
+            self.toggle("History" if name == "Sounds" and self.sounds_kind == "History" else name)
+
     def light_names(self):
-        """The open panel's name is lit at the top right: it says which is open, and that a click closes it."""
+        """The open panel's name is lit at the top right (Sounds for its History tab): it says which is open, and
+        that a click closes it. A panel opened from what it shows (Chain, Phrase, Difference) lights its own
+        place instead: the symbol between the tiles for Difference."""
+        shown = WITHIN.get(self.panel, self.panel)
         for name, opener in self.openers.items():
-            opener.configure(fg=INK if name == self.panel else SUBTLE,
-                             font=(FONT, 10, "bold" if name == self.panel else "normal"))
+            opener.configure(fg=INK if name == shown else SUBTLE,
+                             font=(FONT, 10, "bold" if name == shown else "normal"))
+            if name in self.opener_symbols:
+                self.opener_symbols[name].configure(fg=INK if name == shown else SUBTLE)
+        self.difference_link.configure(fg=INK if self.panel == "Difference" else SOFT)
 
     def fill_panel(self):
         self.light_names()
@@ -1046,7 +1081,7 @@ class Desk:
             child.destroy()
         head = tk.Frame(self.tray, bg=DARK)
         head.pack(fill="x", pady=(0, 6))
-        label(head, self.panel, size=10, bold=True).pack(side="left")
+        label(head, WITHIN.get(self.panel, self.panel), size=10, bold=True).pack(side="left")
         # A panel that changes or shows one sound says whose, in that side's colour.
         if self.panel in SIDED:
             side = self.studio.state.side
@@ -1389,16 +1424,31 @@ class Desk:
         canvas.bind("<ButtonRelease-1>", done)
         draw()
 
-    def panel_sounds(self):
-        """What is on the unit: presets to work on, and the player's IRs and captures to try in B."""
+    def sounds_tabs(self):
+        """The tabs of Sounds: every sound kept (the History panel), then the presets, IRs and captures on the
+        unit."""
         kinds = tk.Frame(self.tray, bg=DARK)
         kinds.pack(fill="x", pady=(0, 6))
-        for kind in ("Presets", "IRs", "Captures"):
+        for kind in ("History", "Presets", "IRs", "Captures"):
             chosen = kind == self.sounds_kind
             tab = tk.Label(kinds, text=kind, padx=8, pady=3, cursor="hand2", font=(FONT, 9, "bold" if chosen else "normal"),
                            bg=CHOSEN if chosen else DARK, fg=INK if chosen else SUBTLE)
             tab.pack(side="left", padx=(0, 4))
-            tab.bind("<ButtonRelease-1>", lambda _, kind=kind: (setattr(self, "sounds_kind", kind), self.fill_panel()))
+            tab.bind("<ButtonRelease-1>", lambda _, kind=kind: self.choose_sounds(kind))
+
+    def choose_sounds(self, kind):
+        self.sounds_kind = kind
+        wanted = "History" if kind == "History" else "Sounds"
+        if self.panel != wanted:
+            self.toggle(wanted)
+        else:
+            self.fill_panel()
+
+    def panel_sounds(self):
+        """What is on the unit: presets to work on, and the player's IRs and captures to try in B."""
+        if self.sounds_kind == "History":
+            self.sounds_kind = "Presets"
+        self.sounds_tabs()
         if self.sounds_kind != "Presets":
             self.panel_assets("ir" if self.sounds_kind == "IRs" else "capture")
             return
@@ -1634,8 +1684,10 @@ class Desk:
 
     def panel_history(self):
         """Songs and their parts, collected from requests for songs; what the player's choices say; then every
-        sound kept, under the request it came from, to put on A or B."""
+        sound kept, under the request it came from, to put on A or B. A tab of Sounds."""
         studio = self.studio
+        self.sounds_kind = "History"
+        self.sounds_tabs()
         for song in studio.store.songs():
             parts = []
             for part in song.get("parts", []):
