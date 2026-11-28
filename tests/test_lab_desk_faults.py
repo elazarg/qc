@@ -233,6 +233,16 @@ class ChainSymbolsTest(DeskCase):
         self.assertEqual([chip.block for chip in symbols], [block.name for _, _, block
                                                             in self.studio.sound("b").chain.blocks])
 
+    def test_a_block_the_other_side_lacks_is_in_this_sides_colour_with_no_outline(self):
+        from lab.desk.theme import SIDE
+
+        self.put("a", Sound("Echo", chain(PLEXI, V30, DELAY), {"kind": "designed"}))
+        self.put("b", Sound("Plexi", chain(PLEXI, V30), {"kind": "designed"}))
+        self.root.update()
+        symbols = [chip for chip in self.desk.blocks["a"].winfo_children() if hasattr(chip, "block")]
+        self.assertEqual([str(chip.cget("fg")) == SIDE["a"] for chip in symbols], [False, False, True])
+        self.assertTrue(all(int(chip.cget("highlightthickness")) == 0 for chip in symbols))
+
     def test_hiding_the_names_clears_the_chain_without_a_fault_in_drawing(self):
         self.put("a", Sound("Plexi", chain(PLEXI, V30), {"kind": "designed"}))
         self.put("b", Sound("Echo", chain(PLEXI, V30, DELAY), {"kind": "designed"}))

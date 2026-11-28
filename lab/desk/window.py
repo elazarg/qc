@@ -630,7 +630,7 @@ class Desk:
 
     def draw_blocks(self, side, sound, other):
         """The chain of the sound on a side as a row of its blocks, each named; a block the other side does not
-        have as it is set here is outlined in this side's colour. A click on one opens the Chain panel."""
+        have as it is set here is drawn in this side's colour. A click on one opens the Chain panel."""
         key = None if sound is None else (sound.id, other.id if other else None, sound.chain.digest(),
                                           other.chain.digest() if other else None)
         holder = self.blocks[side]
@@ -651,9 +651,11 @@ class Desk:
                 chips.append(between)
             differs = other is not None and theirs.get((r, column)) != block
             # Each block is a symbol of what it does, and says its name while the pointer rests on it.
-            chip = tk.Label(holder, text=block_glyph(block), font=icon_font(13), bg=TILE,
-                            fg=INK if differs else SOFT, width=2, pady=3, cursor="hand2",
-                            highlightthickness=1, highlightbackground=SIDE[side] if differs else TILE)
+            # A block the other side does not have is drawn in this side's colour on a faint wash of it; the
+            # others are quiet.
+            chip = tk.Label(holder, text=block_glyph(block), font=icon_font(13),
+                            bg=mix(SIDE[side], DARK, .16) if differs else TILE, fg=SIDE[side] if differs else DIM,
+                            width=2, pady=3, cursor="hand2", borderwidth=0, highlightthickness=0)
             chip.block = block.name
             named(chip, block.name)
             chip.bind("<ButtonRelease-1>", lambda _, side=side: (self.studio.select(side),
@@ -792,7 +794,7 @@ class Desk:
         setup = suggested_setup(sound.origin.get("guitar_setup"), self.studio.state.instrument)
         parts = [setup] if setup else []
         if side == "b":
-            differs = against(sound, self.studio.sound("a"), "A", blocks=False, named=False)   # the blocks are outlined
+            differs = against(sound, self.studio.sound("a"), "A", blocks=False, named=False)   # the blocks say it in colour
             if differs:
                 parts.insert(0, differs)
         origin = sound.origin.get("kind")
