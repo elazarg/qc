@@ -58,7 +58,9 @@ class Rig:
             self.slots.forget(digest)  # Someone changed that slot. Build it again.
         return self.build(chain, stop=stop)
 
-    def build(self, chain, *, stop=None):
+    def build(self, chain, *, stop=None, store=True):
+        """Assemble `chain` on the build slot and store it in the cache. Without `store` it stays on the build slot,
+        to be played at once (and stored later, `Engine.keep`). Returns (slot, what it holds)."""
         self.slots.may_leave()
         digest = chain.digest()
         self.slots.refresh()                # the player may have saved a preset into the build slot since
@@ -67,6 +69,8 @@ class Rig:
         self.unit.recall(BUILD)
         self.unit.slot = BUILD
         held = self.unit.apply(held_silent(chain), stop=stop, fresh=True)
+        if not store:
+            return BUILD, held
         # The directory read at the start may be old: the player may have saved something into the cache's slots.
         self.slots.refresh()
         target = self.slots.place_for(digest)

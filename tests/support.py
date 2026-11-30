@@ -21,6 +21,7 @@ import hidden_tk  # noqa: E402,F401  (keeps every window off the screen and the 
 
 from concurrent.futures import FIRST_COMPLETED, Future, wait  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
+from dataclasses import replace  # noqa: E402
 from collections import OrderedDict  # noqa: E402
 import copy  # noqa: E402
 import gc  # noqa: E402
@@ -380,7 +381,9 @@ def inside(widget, outer):
 class DeskCase(unittest.TestCase):
     """The real desk on a simulated unit, kept off the screen, with a scripted assistant. Its data folder is
     `self.home`; the player's own folders (Downloads, Documents, Music), where files are looked for, are made up
-    under `self.player`."""
+    under `self.player`. With `comparing`, the desk compares A and B side by side (both tiles) from the start."""
+
+    comparing = False
 
     def setUp(self):
         from lab.tools import common
@@ -415,6 +418,8 @@ class DeskCase(unittest.TestCase):
         self.script = Scripted()
         self.studio = Studio(host(self.home), self.home, assistant=Assistant(self.home, automatic=False, run=self.script))
         self.studio.idle_seconds = 1e9          # nothing is listened to by itself while a test looks at a tool
+        if self.comparing:                      # the desk comparing A and B side by side, not playing one sound
+            self.studio.state = replace(self.studio.state, compare=True)
         self.root = tk.Tk()
         self.desk = Desk(self.root, self.studio)
         self.addCleanup(self.root.destroy)

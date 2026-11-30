@@ -30,6 +30,8 @@ def three():
 
 
 class DragTest(DeskCase):
+    comparing = True                # both tiles: what is laid out and dragged onto here
+
     def setUp(self):
         super().setUp()
         self.put("a", Sound("Reference", chain(PLEXI, V30), {"kind": "designed"}))
@@ -135,6 +137,8 @@ class PipsTest(DeskCase):
 
 
 class DimmedTest(DeskCase):
+    comparing = True                # both tiles: what is laid out and dragged onto here
+
     def words(self, widget):
         widget.event_generate("<Enter>")
         self.root.update()

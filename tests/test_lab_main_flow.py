@@ -45,7 +45,7 @@ class MainFlowTest(StudioCase):
         found = studio.round()
         designs = [studio.store.sound(candidate["sound"]) for candidate in found["candidates"]]
         self.assertEqual([design.name for design in designs], ["One", "Two", "Three"])
-        self.assertEqual((studio.sound("b").name, studio.state.shown), ("One", "pair"))
+        self.assertEqual((studio.sound("b").name, studio.state.shown), ("One", "single"))
         for design in designs:
             self.assertNotIn("failed", design.heard, design.name)
             self.assertEqual(design.heard["digest"], design.chain.digest())
@@ -60,9 +60,12 @@ class MainFlowTest(StudioCase):
         studio.step(1)
         self.settle()
         self.assertEqual((studio.sound("a").name, studio.sound("b").name), ("One", "Two"))
-        self.assertEqual(studio.state.shown, "pair")
+        self.assertEqual(studio.state.shown, "single")
 
-        # Play A, then B, with the guitar: both sit on one preset, and only the input moves.
+        # Compare, and play A, then B, with the guitar: both sit on one preset, and only the input moves.
+        studio.compare(True)
+        self.settle()
+        self.assertEqual(studio.state.shown, "pair")
         self.host.call("lab.qc.sim.strum", True).result(10)        # the player plays
         heard_on = {}
         for side, row in (("a", 0), ("b", 2)):
@@ -106,7 +109,7 @@ class MainFlowTest(StudioCase):
         slot = b.saved["slot"]
         self.assertEqual((b.saved["name"], b.saved["knobs"], slot["folder_key"]), ("Crunch Two", {"drive": .3}, TONE_LAB))
         self.assertIn(f"Saved · Tone Lab {slot['position'] + 1} · Crunch Two", studio.state.status)
-        self.assertEqual(studio.state.shown, "pair")                         # and A and B are ready again
+        self.assertEqual(studio.state.shown, "pair")                           # and A and B are ready again
 
         # Read the unit back: the preset there is the design on B with its knob, routed from the guitar.
         on_unit, name = self.host.call("read", slot).result(10)

@@ -140,7 +140,7 @@ class Gallery:
 
         self.shoot("search", search)
         desk.search.close()
-        self.shoot("copied-to-a", studio.copy_to_a)
+        self.shoot("copied-to-a", lambda: (studio.compare(True), studio.copy_to_a()))     # comparing from here
         self.shoot("second-design", lambda: studio.step(1))
         self.shoot("guitar-on-b", lambda: desk.studio.play("guitar"))
         self.shoot("phrase-on-b", lambda: desk.toggle_play("phrase"))
@@ -175,6 +175,7 @@ class Gallery:
 
         self.shoot("scenes", scenes)
         studio.undo()
+        studio.compare(False)                               # playing one sound again, as the desk rests
         from lab.desk.window import PANELS
 
         for name in PANELS:

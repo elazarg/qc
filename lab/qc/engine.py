@@ -4,7 +4,11 @@ The engine holds the unit for the session. It is driven by a single caller,
 one command at a time (the desk talks to it through `host.py`, which runs it
 in a process of its own so that a driver failure cannot take the desk down).
 
-Two sounds, A and B, are compared on one preset when each fits in two rows:
+Playing (the resting mode), one sound is on the unit, put there by `present` the quickest way: a change
+written in place into the slot the unit is on, a recall from the cache, or a build played from the build slot
+and stored into the cache later (`keep`), while the guitar is idle (docs/PLAYING_FIRST.md).
+
+Comparing, two sounds, A and B, are compared on one preset when each fits in two rows:
 A on rows 1 and 2, B on rows 3 and 4. Each pair of rows has its own two
 processors, so two sounds that each fit alone always fit together, and
 switching between them is moving the input from one row to the other, about
@@ -23,9 +27,10 @@ from dataclasses import replace
 from qc_mcp import leveling
 
 from lab.sound import catalog
-from lab.sound.chain import INTERNAL, MULTI_OUT, Chain, Row, routed
+from lab.sound.chain import INTERNAL, MULTI_OUT, Chain, Row, differences, routed
 from lab.hearing.listen import RoundTripChanged, calibrate, calibration, listen
-from lab.qc.rig import Rig
+from lab.qc.rig import Rig, held_silent
+from lab.qc.slots import cache_name
 from lab.qc.unit import CEILING_DB, same_slot
 
 USB_IN = 12
@@ -57,6 +62,30 @@ def pair(a, b):
     return Chain(rows, a.labels)
 
 
+SMALL_CHANGE = 2        # blocks added, removed or replaced: fewer than this is quicker in place than a recall
+SNAPSHOTS = 64          # sounds whose every value, as the unit held them, is kept for writing them back in place
+
+
+def _rebuilt(here, there):
+    """How many blocks (and splits) differ in kind between two chains: what writing one over the other rebuilds."""
+    return sum((a.model if a else 0) != (b.model if b else 0)
+               for now, want in zip(here.rows, there.rows) for a, b in zip(now.cells, want.cells)) + sum(
+        now.split != want.split for now, want in zip(here.rows, there.rows))
+
+
+def _covers(here, there):
+    """Whether `there` states every value `here` states, block by block where both have the same model: written
+    over `here` in place, nothing of it is left over."""
+    for now, want in zip(here.rows, there.rows):
+        if not set(dict(now.mixer)) <= set(dict(want.mixer)) or not set(dict(now.splitter)) <= set(dict(want.splitter)):
+            return False
+        for a, b in zip(now.cells, want.cells):
+            if a is not None and b is not None and a.model == b.model and (
+                    not set(a.values) <= set(b.values) or a.expression != b.expression or a.stomp != b.stomp):
+                return False
+    return True
+
+
 class Engine:
     def __init__(self, unit, slots, audio, *, physical_input=1):
         self.unit, self.slots, self.audio = unit, slots, audio
@@ -70,7 +99,8 @@ class Engine:
         # What each side is played at, in dB against the sound's own output gain (a preset's authored levels
         # are kept; matching and listening move them together).
         self.levels = {"a": PREVIEW_DB, "b": PREVIEW_DB}
-        self.shown = None                       # what is on the unit now: ("pair", chain) or ("single", side, chain)
+        self.shown = None                       # what is on the unit now: (how, slot, what it holds), how being
+                                                # "pair", "recall" (A and B each on its own) or "single" (`present`)
         self.active, self.mode, self.loop = "a", None, None
         self.loop_phrase = None                 # the audio the loop is playing
         self.connected = False                  # an input was connected by something other than play
@@ -79,6 +109,9 @@ class Engine:
         self.borrowed = None
         self.offset = None
         self.asked, self.peak_limits, self.listening = {}, {}, None
+        self.single = False                     # one sound to play (`present`), not A and B side by side (`show`)
+        self.present_chain = None               # the sound put up to play, as asked
+        self.snapshots = {}                     # digest -> a sound as the unit held it, every value stated
         self.watch_strings = False              # the dry guitar is watched while the guitar plays (`play`)
         self.dry_channel = None                 # the USB channel of the dry guitar, once read
 
@@ -105,6 +138,7 @@ class Engine:
     def show(self, a, b, *, stop=None):
         """Make A and B ready to play. Returns how they are compared: "pair" or "recall"."""
         self.quiet()
+        self.single, self.present_chain = False, None
         for side, chain in (("a", a), ("b", b)):
             if chain != self.sides[side]:
                 self.wanted[side] = None        # another sound: its knobs are asked for again
@@ -126,6 +160,99 @@ class Engine:
                 self.on_unit = side
         self.shown = ("recall", None, None)
         return "recall"
+
+    # ---- one sound, to play (docs/PLAYING_FIRST.md) ----
+
+    def present(self, side, chain, *, stop=None):
+        """Put the sound on one side on the unit to be played, the quickest way there is, and keep playing what
+        was playing. Returns how: "same", "in place", "recall" or "build".
+
+        - In place: the difference from the sound on the unit is written into the slot the unit is on (one of the
+          app's), with the guitar left connected on every row whose blocks stay. Taken when the unit holds a sound
+          of this session's and the new one was on the unit before (its every value is known: `snapshots`), or
+          states every value the one on the unit states; and the change is small or the sound is not cached.
+        - Recall: the sound's cache slot.
+        - Build: on the build slot, played from there; stored into the cache later, while the guitar is idle
+          (`keep`)."""
+        if chain != self.sides[side]:
+            self.wanted[side] = None
+        self.sides[side] = chain
+        self.single = True
+        digest = chain.digest()
+        here = self.present_chain if self._presenting() else None
+        known = self.snapshots.get(digest)
+        cached = self.slots.cached(digest) is not None
+        if here is not None and here == chain:
+            how = "same"
+            held = self.unit.read()
+        elif here is not None and (known is not None or _covers(here, chain)) and (
+                not cached or _rebuilt(here, chain) < SMALL_CHANGE):
+            how = "in place"
+            held = self.unit.read()
+            base = known or held_silent(chain)
+            # Values the Shape knobs moved go back to the sound's own where the new sound does not state them.
+            before = self.bases.get(self.on_unit)
+            for (row, column, index) in self.knobs.get(self.on_unit, {}):
+                block, was = base.block(row, column), before.block(row, column) if before else None
+                if (index is not None and block is not None and was is not None and block.model == was.model
+                        and index not in block.values and index in was.values):
+                    base = base.with_block(row, column, block.set(index, was.values[index]))
+            target = replace(base, rows=tuple(replace(want, inlet=now.inlet, outlet=now.outlet, output=now.output)
+                                              for want, now in zip(base.rows, held.rows)))
+            held = self.unit.apply(target, current=held, stop=stop, preserve_scene=True)
+        else:
+            if cached:
+                slot, held = self.rig.ready(chain, stop=stop)
+                how = "recall"
+            else:
+                slot, held = self.rig.build(chain, stop=stop, store=False)
+                how = "build"
+        self.present_chain, self.on_unit, self.active = chain, side, side
+        self.shown = ("single", self.unit.slot, held)
+        own = held_silent(chain)
+        self.bases[side] = replace(held, rows=tuple(replace(row, inlet=0, output=mine.output)
+                                                    for row, mine in zip(held.rows, own.rows)))
+        self.knobs[side] = {}
+        self.snapshots.pop(digest, None)
+        self.snapshots[digest] = self.bases[side]
+        while len(self.snapshots) > SNAPSHOTS:
+            self.snapshots.pop(next(iter(self.snapshots)))
+        if self.mode is not None:
+            self._play(side, self.mode, None)
+        return how
+
+    def _presenting(self):
+        """Whether the unit is on the app's slot that holds the sound put up to play (`present`)."""
+        return (self.single and self.present_chain is not None and self.shown is not None
+                and self.shown[0] == "single" and self._on_ours())
+
+    def keep(self):
+        """Store the sound on the unit into a cache slot, when it was built or changed in place and is not cached:
+        coming back to it is then a recall. Done while the guitar is idle (it takes the guitar off for a moment);
+        never while the phrase plays. Returns whether it stored."""
+        chain = self.present_chain
+        if not self._presenting() or self.mode in PHRASE_MODES or self.slots.cached(chain.digest()) is not None:
+            return False
+        digest, side, mode = chain.digest(), self.on_unit, self.mode
+        held = self.unit.read()
+        base = self.bases[side]
+        silent = replace(base, rows=tuple(replace(row, inlet=0, outlet=now.outlet)
+                                          for row, now in zip(base.rows, held.rows)))
+        self.connected = True
+        self.unit.apply(silent, current=held)
+        self.slots.refresh()
+        target = self.slots.place_for(digest)
+        self.slots.claim(target, cache_name(digest))
+        stored = self.unit.store(target, cache_name(digest))
+        if not differences(stored, held_silent(chain)):
+            self.slots.remember(digest, target)
+        self.shown = ("single", target, stored)
+        self.knobs[side] = {}
+        if mode is not None:
+            self._play(side, mode, None)
+            if self.wanted[side] is not None and self.wanted[side][0]:
+                self.turn(side, *self.wanted[side])
+        return True
 
     def _own_db(self, side, row):
         """A row's own output gain in the sound as the unit holds it, in dB (0 when the sound leaves it unset)."""
@@ -165,6 +292,8 @@ class Engine:
             self.watch_strings = strings
         if self.shown is not None and self.shown[0] == "pair" and not self._on_shown():
             self.shown = None           # the unit is elsewhere: the prepared A/B rows are not there to route
+        if self.single and self.sides[side] is not None and (side != self.on_unit or not self._presenting()):
+            self.present(side, self.sides[side])         # the other sound, or listening used the unit meanwhile
         if self.shown is None:
             if not any(self.sides.values()):
                 raise RuntimeError("Nothing is ready to play.")
@@ -180,7 +309,7 @@ class Engine:
     def _play(self, side, mode, phrase):
         port = USB_IN if mode in PHRASE_MODES else self.physical_input
         held = self.unit.read()
-        if self.shown[0] == "recall":
+        if self.shown[0] != "pair":
             # One sound on its own preset, played with its own routing: a preset spread over several rows whole.
             wanted = held.with_routes(routed(self.sides[side], port, MULTI_OUT).routes)
             for r, row in enumerate(wanted.rows):
@@ -332,7 +461,7 @@ class Engine:
         if chain is None:
             return []
         self.wanted[side] = (dict(values), scene)
-        if self.shown is None or (self.shown[0] == "recall" and (self.on_unit != side or not self._on_ours())):
+        if self.shown is None or (self.shown[0] != "pair" and (self.on_unit != side or not self._on_ours())):
             # That side's preset is not the one on the unit: the knobs go on when it is recalled.
             return knobs.moves(chain, values)
         targets = knobs.targets(chain, values, scene=scene)

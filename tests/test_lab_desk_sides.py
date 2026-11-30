@@ -47,6 +47,8 @@ class PanelSideTest(DeskCase):
 
 
 class PanelNamesTest(DeskCase):
+    comparing = True                # both tiles: what is laid out and dragged onto here
+
     def test_the_open_panels_name_is_lit_and_goes_out_when_it_is_closed(self):
         from lab.desk.theme import INK, SUBTLE
 

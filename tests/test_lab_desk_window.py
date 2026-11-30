@@ -165,7 +165,7 @@ class FaultsTest(DeskCase):
         self.studio.step(1)                               # the chips must be drawn again, and one cannot be
         self.settle()
         self.assertEqual(self.studio.state.b, candidates[1])               # the step itself went through
-        self.assertEqual(self.studio.state.shown, "pair")
+        self.assertEqual(self.studio.state.shown, "single")
         self.assertIn("Something went wrong drawing the desk", self.desk.line["text"])
         self.studio.say("again")
         self.assertEqual(self.log().count("--- 20"), 1)

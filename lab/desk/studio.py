@@ -82,7 +82,8 @@ class State:
     b: str | None = None
     side: str = "b"
     mode: str | None = None           # None, "guitar" or "phrase"
-    shown: str | None = None          # "pair" or "recall" once A and B are ready on the unit
+    shown: str | None = None          # once ready on the unit: "single" (the sound chosen), or "pair" or "recall"
+                                      # (comparing A and B)
     round: str | None = None          # the round on show
     status: str = ""
     status_kind: str = ""             # "fault" when the status says something went wrong or was refused
@@ -92,12 +93,13 @@ class State:
     revision: int = 0                 # bumped whenever A or B changes
     blind: bool = False               # names hidden while comparing; A and B may have been swapped
     scene: int = 0                    # the scene heard, 0 to 7
+    compare: bool = False             # comparing A and B side by side; otherwise playing the sound chosen
 
 
 SESSION = "session.json"
 SET_ASIDE = "session.set-aside.json"
 # What is on show, kept so that the next start puts it back: never playing, never blind.
-KEPT = ("a", "b", "side", "round", "scene", "song", "instrument")
+KEPT = ("a", "b", "side", "round", "scene", "song", "instrument", "compare")
 
 
 class Studio:
@@ -230,8 +232,10 @@ class Studio:
     shaping = property(lambda self: self.ear.shaping)
     settle_seconds = property(lambda self: self.ear.settle_seconds,
                               lambda self, seconds: setattr(self.ear, "settle_seconds", seconds))
+    # Set, it sets both waits, with the guitar paused and with it live (as tests and the gallery set it).
     idle_seconds = property(lambda self: self.ear.idle_seconds,
-                            lambda self, seconds: setattr(self.ear, "idle_seconds", seconds))
+                            lambda self, seconds: (setattr(self.ear, "idle_seconds", seconds),
+                                                   setattr(self.ear, "live_idle_seconds", seconds)))
 
     def new_round(self, text, **options):
         """Three designs for `text`, the first of which goes on B (`Requests.new_round`)."""
@@ -340,6 +344,8 @@ class Studio:
             changes = {}
             if record.get("side") in ("a", "b"):
                 changes["side"] = record["side"]
+            if isinstance(record.get("compare"), bool):
+                changes["compare"] = record["compare"]
             if isinstance(record.get("scene"), int) and 0 <= record["scene"] <= 7:
                 changes["scene"] = record["scene"]
             for key in ("song", "instrument"):
@@ -641,8 +647,13 @@ class Studio:
         return tuple(audition)
 
     def _show(self, *, native=False):
+        """Get the unit ready for what is on show: in Compare, A and B side by side on one preset; otherwise the
+        sound chosen, alone (`_present`)."""
         a, b = self.sound("a"), self.sound("b")
         if a is None and b is None:
+            return
+        if not self.state.compare:
+            self._present(native=native)
             return
         revision = self.state.revision
         self.shows += 1
@@ -686,6 +697,67 @@ class Studio:
             self._set(mode=None, status=str(error), status_kind="fault")
 
         self.later(self.host.call("show", *(chain for chain, _, _ in planned)), shown, failed, doing=key)
+
+    def _present(self, *, native=False):
+        """Put the sound chosen on the unit to play, the quickest way (`Engine.present`): a change written in
+        place, a recall from the cache, or a build. Whatever plays goes on playing; a change written in place
+        says nothing, since the sound is heard at once."""
+        side = self.state.side
+        if self.sound(side) is None:
+            side = "a" if side == "b" else "b"
+            self._set(side=side)
+        sound = self.sound(side)
+        revision = self.state.revision
+        self.shows += 1
+        key = self.showing = ("show", self.shows)
+        self.hearing_base.clear()
+        self.ear.made_ready()
+        scene = self.state.scene
+        if scene and sound.chain.scenes_in_use() <= scene:
+            scene = 0
+        self.begin(key, f"Putting {'a sound' if self.state.blind else sound.name} on the Quad Cortex…", scene=scene)
+        planned = self._audition(self.sound("a"), self.sound("b")) if not native else tuple(
+            (found.chain if found else None, 0., None) for found in (self.sound("a"), self.sound("b")))
+        if planned == self.refused_audition:
+            planned = tuple((found.chain if found else None, 0., None) for found in (self.sound("a"),
+                                                                                     self.sound("b")))
+
+        def shown(how):
+            if self.showing == key:
+                self.showing = None
+            if self.state.revision != revision or self.state.side != side or self.state.compare:
+                return
+            self.prepared_audition = planned
+            self._set(shown="single")
+            if self.state.scene != self.unit_scene:
+                self.unit_scene = self.state.scene
+                self.later(self.host.call("scene", self.state.scene), lambda result: None)
+            if self.state.mode:
+                self.play(self.state.mode)
+
+        def failed(error):
+            if self.showing == key:
+                self.showing = None
+            if self.state.revision != revision or getattr(error, "kind", "") == "Stopped":
+                return
+            if planned[side == "b"][1]:
+                self.refused_audition = planned
+                self._present(native=True)
+                return
+            self.live = False
+            self._set(mode=None, shown=None, status=str(error), status_kind="fault")
+
+        self.later(self.host.call("present", side, planned[side == "b"][0]), shown, failed, doing=key)
+
+    def compare(self, on=None):
+        """Compare A and B side by side, or go back to playing the sound chosen. Comparing puts both on one preset,
+        so that switching between them is instant (docs/PLAYING_FIRST.md)."""
+        on = not self.state.compare if on is None else on
+        if on == self.state.compare:
+            return
+        self._used("compare", "on" if on else "off")
+        self._set(compare=on, blind=False if not on else self.state.blind)
+        self._show()
 
     def play(self, mode, side=None, by_itself=False):
         """Play the guitar ("guitar") or the phrase ("phrase") through the sound on a side. `by_itself` when the
@@ -857,7 +929,15 @@ class Studio:
     def select(self, side):
         """Hear the sound on a side. After the player chose a preset of their own on the unit, this is the way back
         to the desk's sounds."""
-        if self.state.mode or (self.live and self.ear.away):
+        if not self.state.compare and side != self.state.side and self.sound(side) is not None:
+            # Playing one sound: the other is put on the unit now, and whatever plays goes on through it.
+            if self.ear.hearing is not None:
+                self.host.stop()
+            self._set(side=side)
+            if self.live and self.ear.away:
+                self.ear.came_back()
+            self._show()
+        elif self.state.mode or (self.live and self.ear.away):
             self.play(self.state.mode or "guitar", side)
         else:
             self._set(side=side)

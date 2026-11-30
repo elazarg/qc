@@ -130,7 +130,7 @@ class ListeningTest(FlowCase):
         self.assertIn("probe", b.heard or {})
         self.assertEqual([name for name, _ in sent].count("hear"), 1)        # one chain, heard once for both
         self.assertEqual(self.studio.difference(), ["No clear difference measured."])
-        self.assertEqual(self.studio.state.shown, "pair")                   # and A and B are ready again
+        self.assertEqual(self.studio.state.shown, "single")                   # and A and B are ready again
 
     def test_what_arrived_while_the_guitar_was_played_is_listened_to_once_the_strings_are_quiet(self):
         self.a_round()
@@ -320,7 +320,7 @@ class WorkingLineTest(FlowCase):
         self.studio._set(shown=None)                      # as after another preset was chosen on the unit
         self.studio.ask("more sustain from the amp, without more mud")
         self.studio.play("guitar")
-        self.until(lambda: self.studio.state.shown == "pair" and self.studio.sounding == ("b", "guitar"))
+        self.until(lambda: self.studio.state.shown == "single" and self.studio.sounding == ("b", "guitar"))
         self.assertEqual(self.studio.state.mode, "guitar")
 
     def test_a_callers_own_working_line_is_one_activity_among_the_others(self):
@@ -372,7 +372,8 @@ class PlayTest(FlowCase):
         self.studio.select("a")
         self.studio.select("b")
         self.settle()
-        self.assertEqual([name for name, _ in sent if name != "watch"], ["play", "play"])
+        # Playing one sound, each side chosen is put on the unit, and only the last plays.
+        self.assertEqual([name for name, _ in sent if name != "watch"], ["present", "present", "play"])
 
     def test_guitar_pressed_during_a_silent_listen_does_not_wait_for_it(self):
         original = engine_module.Engine.hear
@@ -422,7 +423,7 @@ class PlayTest(FlowCase):
         self.studio.step(1)                               # A and B are to be made ready again, behind the listen
         self.studio.play("guitar")
         self.until(lambda: (self.studio.sounding or ("", ""))[1] == "guitar", 8)
-        self.assertEqual((self.studio.state.mode, self.studio.state.shown), ("guitar", "pair"))
+        self.assertEqual((self.studio.state.mode, self.studio.state.shown), ("guitar", "single"))
         self.assertEqual(self.studio.sound(self.studio.sounding[0]).name, "Two")
         self.assertNotIn("Getting ready", self.studio.state.status)    # said while it was, and not after
 
@@ -684,7 +685,7 @@ class SessionTest(FlowCase):
         self.studio.listeners.append(broken)
         self.studio.put("b", Sound("Plexi", one_row(PLEXI, V30), {"kind": "designed"}))
         self.settle()
-        self.assertEqual(self.studio.state.shown, "pair")                   # the action went on to its end
+        self.assertEqual(self.studio.state.shown, "single")                   # the action went on to its end
         self.assertEqual(self.log().count("--- 20"), 1)                     # and the fault was logged, once
         self.assertIn("KeyError", self.log())
 

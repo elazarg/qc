@@ -31,7 +31,7 @@ class StudioTest(StudioCase):
         settle(self.studio, 20)
         state = self.studio.state
         self.assertEqual(self.studio.sound("b").name, "Fuzz")
-        self.assertEqual(state.shown, "pair")
+        self.assertEqual(state.shown, "single")
         self.assertEqual(state.status, "")                         # the chips and the tile show it
         found = self.studio.round()
         self.assertEqual(measured_words(found["aim"]), "saturated, balanced, ambient")     # under the round's chips
@@ -243,7 +243,7 @@ class StudioTest(StudioCase):
         self.assertIn("Brightness did little here (spectral centre", status)
         self.assertIn("turned further to +0.48", status)
         self.assertIsNone(self.studio.shaping)           # the correction is not checked again: no loop
-        self.assertEqual(self.studio.state.shown, "pair")  # A and B are back on the unit
+        self.assertEqual(self.studio.state.shown, "single")  # A and B are back on the unit
 
     def test_a_knob_that_did_its_job_is_left_alone_and_nothing_is_heard_while_playing(self):
         self.script.answers.append(self.three("One", "Two", "Three"))
@@ -334,7 +334,7 @@ class StudioTest(StudioCase):
         cab = with_ir.chain.block(0, 1)
         self.assertEqual(cab.model, GREENBACK)
         self.assertEqual(cab.get(1), irs[0].key)
-        self.assertEqual(self.studio.state.shown, "pair")      # built and held on the unit
+        self.assertEqual(self.studio.state.shown, "single")      # built and held on the unit
         self.studio.use_asset(captures[0], has_cab=True, version=captures[0].capture_version or 2)
         settle(self.studio)
         models = [block.model for _, _, block in self.studio.sound("b").chain.blocks]
@@ -394,7 +394,7 @@ class StudioTest(StudioCase):
         self.assertEqual(record["desk"]["panel"], "Chain")
         again.open()
         settle(again, 20)
-        self.assertEqual(again.state.shown, "pair")                 # A and B made ready on the unit again
+        self.assertEqual(again.state.shown, "single")                 # A and B made ready on the unit again
         self.assertIn("Back where you left off", again.state.status)
         self.assertEqual(again.round()["candidates"][2]["sound"], again.state.b)
 

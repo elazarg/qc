@@ -290,6 +290,21 @@ class Desk:
         for part in (self.kitchen_symbol, self.kitchen_glyph):
             part.bind("<ButtonRelease-1>", lambda _: self.toggle_kitchen())
             named(part, lambda: "Back to the desk" if self.kitchen_on else "The kitchen")
+        # The compare symbol: A and B side by side, or one sound to play (docs/PLAYING_FIRST.md). Lit while comparing.
+        self.compare_symbol = tk.Frame(top, bg=PAPER, width=40, height=34, cursor="hand2", highlightthickness=1,
+                                       highlightbackground=RULE)
+        self.compare_symbol.pack_propagate(False)
+        self.compare_symbol.pack(side="left", padx=(0, 8))
+        letters = tk.Frame(self.compare_symbol, bg=PAPER, cursor="hand2")
+        letters.pack(expand=True)
+        self.compare_letters = [tk.Label(letters, text=side.upper(), font=(FONT, 10, "bold"), bg=PAPER,
+                                         fg=SIDE[side], cursor="hand2", padx=0) for side in ("a", "b")]
+        for letter in self.compare_letters:
+            letter.pack(side="left")
+        for part in (self.compare_symbol, letters, *self.compare_letters):
+            part.bind("<ButtonRelease-1>", lambda _: self.studio.compare())
+            named(part, lambda: "Play one sound" if self.studio.state.compare else "Compare A and B")
+        self.mode_laid = None           # whether the tiles were last laid out for comparing
         self.chooser = InstrumentChooser(top, instruments=self.studio.store.instruments,
                                          current=lambda: self.studio.state.instrument, choose=self.choose_instrument)
         self.chooser.pack(side="left")
@@ -336,7 +351,7 @@ class Desk:
         self.side_title.pack(side="left")
         link(head, "‹ Back", self.back, color=ACCENT).pack(side="right")
 
-        pair = tk.Frame(main, bg=PAPER)
+        pair = self.pair = tk.Frame(main, bg=PAPER)
         pair.pack(fill="both", expand=True)
         pair.columnconfigure((0, 2), weight=1, uniform="pair")
         pair.rowconfigure(0, weight=1)
@@ -391,7 +406,7 @@ class Desk:
             self.tiles[side] = (tile, name, caption, air, marks, badge)
         self.drags.targets.update({side: self.tiles[side][0] for side in ("a", "b")})
         # Between the tiles: B onto A, comparing blind, and undo, as symbols that say their names on hover.
-        between = tk.Frame(pair, bg=PAPER, width=40)
+        between = self.between = tk.Frame(pair, bg=PAPER, width=40)
         between.grid(row=0, column=1, sticky="ns", padx=4)
         middle = tk.Frame(between, bg=PAPER)
         middle.place(relx=.5, rely=.5, anchor="center")
@@ -522,6 +537,36 @@ class Desk:
             self.line.configure(text=f"Something went wrong drawing the desk: {error}. The details are in "
                                      "errors.log in the data folder.", fg=FAULT)
 
+    def lay_mode(self):
+        """Comparing, both tiles side by side with what compares them between; playing, the sound chosen alone,
+        across both places, with Undo beside it. The compare symbol is lit while comparing."""
+        state = self.studio.state
+        side = state.side if self.studio.sound(state.side) is not None or not self.studio.sound(
+            "b" if state.side == "a" else "a") else ("b" if state.side == "a" else "a")
+        laid = (state.compare, None if state.compare else side)
+        if laid == self.mode_laid:
+            return
+        self.mode_laid = laid
+        compare = state.compare
+        self.compare_symbol.configure(bg=TILE if compare else PAPER, highlightbackground=ACCENT if compare else RULE)
+        for part in (self.compare_letters[0].master, *self.compare_letters):
+            part.configure(bg=TILE if compare else PAPER)
+        self.pair.columnconfigure(2, weight=1 if compare else 0, uniform="pair" if compare else "")
+        for found, column in (("a", 0), ("b", 2)):
+            tile = self.tiles[found][0]
+            if compare:
+                tile.grid(row=0, column=column, sticky="nsew")
+            elif found == side:
+                tile.grid(row=0, column=0, sticky="nsew")
+            else:
+                tile.grid_remove()
+        self.between.grid(row=0, column=1 if compare else 2, sticky="ns", padx=4)
+        symbols = (self.copy_link, self.blind_link, self.undo_link, self.difference_link)
+        for symbol in symbols:
+            symbol.pack_forget()
+        for symbol in symbols if compare else (self.undo_link,):
+            symbol.pack(pady=4)
+
     def paint(self):
         studio, state = self.studio, self.studio.state
         self.search.follow()
@@ -542,6 +587,7 @@ class Desk:
                 self.cancel_link.pack(side="right", before=self.working)
         else:
             self.cancel_link.pack_forget()
+        self.lay_mode()
         for side in ("a", "b"):
             tile, name, caption, air, marks, badge = self.tiles[side]
             sound = sounds[side]

@@ -100,6 +100,8 @@ class SettingDotsTest(DeskCase):
 
 
 class ChooserTest(DeskCase):
+    comparing = True                # both tiles: what is laid out and dragged onto here
+
     def click(self, widget):
         widget.event_generate("<ButtonPress-1>")
         widget.event_generate("<ButtonRelease-1>")
@@ -285,6 +287,8 @@ class FollowingTheInstrumentTest(DeskCase):
 class NarrowDeskTest(DeskCase):
     """The smallest window with a panel open: seen in a picture, not in a measurement, that the row under the
     tiles pushed Save to QC out and that a long name was cut at the tile's edge."""
+    comparing = True                # both tiles: what is laid out and dragged onto here
+
 
     def test_saving_stays_on_show_and_a_long_name_is_wrapped_to_its_tile(self):
         from lab.sound.sounds import Sound

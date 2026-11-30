@@ -280,7 +280,7 @@ class ToolsTest(DeskCase):
         tool.reference_from_a()
         self.assertFalse(tool.busy)
         self.assertIn("The Guitar Learner is using the input.", tool.status.get())
-        self.assertEqual(self.studio.state.shown, "pair")       # and the desk was told nothing
+        self.assertEqual(self.studio.state.shown, "single")       # and the desk was told nothing
         used = self.tool("usage")
         used.check_unit()                                       # reading the unit plays nothing: it goes ahead
         self.pump()

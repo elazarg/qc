@@ -29,9 +29,11 @@ from lab.desk.stations import Stations
 from lab.sound import knobs
 
 SETTLE_SECONDS = 4.     # a turn is checked by listening once no knob has moved for this long
-# Silent listening starts once the unit has been left alone for this long: nothing playing, or the guitar playing
-# and its strings quiet.
-IDLE_SECONDS = 3.
+# Silent listening, the check of turned knobs and storing into the cache start once the unit has been left alone
+# for this long: nothing playing with the guitar paused (IDLE_SECONDS), or the guitar live and its strings quiet
+# (LIVE_IDLE_SECONDS). A player with the guitar in hand pauses between phrases; only a long pause lends the unit.
+IDLE_SECONDS = 10.
+LIVE_IDLE_SECONDS = 45.
 # The one correction a check may make to a knob, as a factor on its position: further when it did too little,
 # back when it did the opposite of what it is for.
 CORRECTION = {"too small": 1.6, "opposite": .5}
@@ -50,7 +52,9 @@ class Listening:
         self.shaping = None               # (sound id, knobs turned, when) waiting to be checked by listening
         self.settle_seconds = SETTLE_SECONDS
         self.idle_seconds = IDLE_SECONDS
+        self.live_idle_seconds = LIVE_IDLE_SECONDS
         self.free_since = None          # since when the unit has been left alone
+        self.kept = set()                 # digests of sounds put up to play whose storing in the cache was asked
         self.hearing = None               # the sound a silent listen in flight is for
         self.listen_after = 0.            # no silent listen before this (after one the unit turned away)
         self.looking = False              # asking the unit what it is on, before borrowing it
@@ -184,7 +188,10 @@ class Listening:
             self.free_since = max(self.free_since, now - quiet)
         if self.away or now < self.listen_after:
             return
-        if studio.media_reference is not None and now - self.free_since >= min(self.idle_seconds, .25):
+        # The guitar comes first: with it live, the unit is lent only after a long quiet (docs/PLAYING_FIRST.md).
+        wait = self.live_idle_seconds if studio.live else self.idle_seconds
+        idle = now - self.free_since >= wait
+        if studio.media_reference is not None and idle:
             sound = self.needs_level()
             if sound is not None:
                 if self.looked:
@@ -192,15 +199,15 @@ class Listening:
                 else:
                     self.look_first()
                 return
-        if self.shaping is not None and now - self.shaping[2] >= self.settle_seconds:
+        if self.shaping is not None and idle and now - self.shaping[2] >= self.settle_seconds:
             if not self.looked:
                 self.look_first()
                 return
             if self.check_shaping(now):
                 return
         on_show = (studio.state.a, studio.state.b, studio.state.round, studio.phrase_key(), studio.state.scene,
-                   self.stations.on_show())
-        waited = now - self.free_since >= self.idle_seconds or self.stations.asked is not None
+                   studio.state.compare, self.stations.on_show())
+        waited = idle or self.stations.asked is not None
         if not waited or self.settled == on_show:
             return
         sound = self.next_to_hear() if self.stations.asked is None else None
@@ -211,12 +218,28 @@ class Listening:
             self.listen(sound)
         elif station is not None:
             self.stations.listen(*station)
+        elif self.keep():
+            pass
         elif self.borrowed:
             self.borrowed = False
             studio._show()                            # listening used the unit: A and B go back, knobs as they stand
         else:
             self.settled = on_show
             studio.asking.prepare_next()
+
+    def keep(self):
+        """Have the sound played alone stored into the cache, once, if it was built or changed in place
+        (`Engine.keep`): coming back to it is then a recall. True when it was asked for now."""
+        studio = self.studio
+        planned = studio.prepared_audition
+        if studio.state.compare or studio.state.shown != "single" or not planned:
+            return False
+        chain = planned[studio.state.side == "b"][0]
+        if chain is None or chain.digest() in self.kept:
+            return False
+        self.kept.add(chain.digest())
+        studio.later(studio.host.call("keep"), lambda stored: None, lambda error: None, doing="keep")
+        return True
 
     def look_first(self):
         """Before the unit is borrowed to listen: ask what it is on. When the player has chosen a preset of their

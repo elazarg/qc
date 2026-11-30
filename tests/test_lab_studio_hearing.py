@@ -314,7 +314,7 @@ class ShapeCheckTest(StudioCase):
         self.settle()
         self.studio.scene(1)
         self.settle()
-        self.studio.settle_seconds = 0.
+        self.studio.settle_seconds = self.studio.idle_seconds = 0.
         asked, call = [], self.host.call
 
         def noting(name, *args, **options):

@@ -201,7 +201,7 @@ class KitchenTest(DeskCase):
         self.root.update()
         self.assertFalse(desk.kitchen_on or kitchen.frame.winfo_ismapped())
         self.assertEqual(desk.panel, "Shape")
-        for back in (desk.body, desk.names, desk.tray, desk.tiles["a"][0], desk.request):
+        for back in (desk.body, desk.names, desk.tray, desk.tiles["b"][0], desk.request):
             self.assertTrue(back.winfo_ismapped(), back)
         self.assertEqual((int(str(desk.page.cget("padx"))), int(str(desk.page.cget("pady")))), (20, 16))
         self.assertEqual(desk.body.winfo_rootx() - self.root.winfo_rootx(), 20)     # the desk's margins are back

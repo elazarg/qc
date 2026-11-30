@@ -220,6 +220,8 @@ def pushed_out(widget, window):
 
 class HostedTest(DeskCase):
     """Each side tool, which had a window of its own, in the desk's."""
+    comparing = True                # both tiles: what is laid out and dragged onto here
+
 
     def setUp(self):
         super().setUp()
@@ -304,6 +306,8 @@ class HostedTest(DeskCase):
 class LearningScreenTest(DeskCase):
     """Learning the guitar is a screen of its own: the Guitar Learner and Teach a control, in the place of
     everything below the top row."""
+    comparing = True                # both tiles: what is laid out and dragged onto here
+
 
     def setUp(self):
         super().setUp()
@@ -480,6 +484,8 @@ class LearningScreenTest(DeskCase):
 
 class DeskPanelsTest(DeskCase):
     """The desk's own panels at the size the desk opens with and at its smallest."""
+    comparing = True                # both tiles: what is laid out and dragged onto here
+
 
     def test_nothing_a_panel_shows_is_pushed_out_of_it(self):
         from lab.desk.window import PANELS
