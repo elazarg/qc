@@ -15,7 +15,8 @@ and kept, so it comes back as it was left.
 The top row is there on every screen. At its left: the learning symbol, which
 puts the learning screen (`lab.learner.screen`: the Guitar Learner and Teach a
 control) in the place of everything below the row and brings the desk back as
-it was; and the instrument chooser (`lab.desk.chooser`), which says which
+it was; the kitchen symbol, which does the same with the kitchen (`lab.kitchen`:
+the same work in the words of cooking); and the instrument chooser (`lab.desk.chooser`), which says which
 instrument is played and changes it for the whole app at once. At its right,
 while the desk is on show, the names of the panels.
 
@@ -190,6 +191,8 @@ class Desk:
         self.into = None                # what the open panel is built into: the tray, or a part of it that scrolls
         self.learning = None            # the learning screen, once the learning symbol was pressed
         self.learning_on = False        # whether it is on show, in the place of everything below the top row
+        self.kitchen = None             # the kitchen (`lab.kitchen`), once the kitchen symbol was pressed
+        self.kitchen_on = False         # whether it is on show, in the same place
         self.instrument_shown = None    # the instrument the desk last drew for
         self.panel_key = None           # what the open panel was drawn from; it is redrawn only when that changes
         self.strip_key = self.scene_key = None      # the same for the round's chips and the scene chips
@@ -256,6 +259,8 @@ class Desk:
         panel = self.studio.desk_session.get("panel")
         if panel in PANELS:
             self.toggle(panel)
+        if self.studio.desk_session.get("kitchen"):
+            self.cook()
         self.paint()
 
     # ---- building ----
@@ -274,6 +279,17 @@ class Desk:
         self.learn_symbol.pack(side="left", padx=(0, 8))
         self.learn_symbol.bind("<ButtonRelease-1>", lambda _: self.toggle_learning())
         named(self.learn_symbol, lambda: "Back to the desk" if self.learning_on else "Learn the guitar")
+        # The kitchen symbol: the same work in the words of cooking, in the same place, and back.
+        self.kitchen_symbol = tk.Frame(top, bg=PAPER, width=40, height=34, cursor="hand2", highlightthickness=1,
+                                       highlightbackground=RULE)
+        self.kitchen_symbol.pack_propagate(False)
+        self.kitchen_symbol.pack(side="left", padx=(0, 8))
+        self.kitchen_glyph = tk.Label(self.kitchen_symbol, text=GLYPH["kitchen"], font=icon_font(16), bg=PAPER,
+                                      fg=SOFT, cursor="hand2")
+        self.kitchen_glyph.pack(expand=True)
+        for part in (self.kitchen_symbol, self.kitchen_glyph):
+            part.bind("<ButtonRelease-1>", lambda _: self.toggle_kitchen())
+            named(part, lambda: "Back to the desk" if self.kitchen_on else "The kitchen")
         self.chooser = InstrumentChooser(top, instruments=self.studio.store.instruments,
                                          current=lambda: self.studio.state.instrument, choose=self.choose_instrument)
         self.chooser.pack(side="left")
@@ -517,8 +533,11 @@ class Desk:
         self.show_working()
         if self.learning_on:
             self.learning.say(state.status, state.working)
+        if self.kitchen_on:
+            self.kitchen.say(state.status, state.working)
+            self.kitchen.draw()
         # Cancel is there for as long as a request is with the assistant, whatever else the working line says.
-        if studio.cancellable() and not self.learning_on:
+        if studio.cancellable() and not self.covered():
             if not self.cancel_link.winfo_manager():
                 self.cancel_link.pack(side="right", before=self.working)
         else:
@@ -756,7 +775,7 @@ class Desk:
         request that is slow can be told from one that is stuck. Called on every change and by the clock."""
         import time
 
-        text = "" if self.learning_on else self.studio.state.working
+        text = "" if self.covered() else self.studio.state.working
         if text != self.working_text:
             self.working_text, self.working_since = text, time.monotonic()
         seconds = time.monotonic() - self.working_since
@@ -976,6 +995,8 @@ class Desk:
         if self.learning_on:
             self.learning.follow()
             return self.learning
+        if self.kitchen_on:
+            self.leave_kitchen()
         self.chooser.close()
         self.search.close()
         self.search.icon.place_forget()
@@ -994,6 +1015,63 @@ class Desk:
         self.learning.frame.pack_forget()
         self.learning_on = False
         self.learn_symbol.configure(image=self.symbols[False], bg=PAPER, highlightbackground=RULE)
+        self.names.pack(side="right")
+        self.search.show_icon()
+        self.body.pack(fill="both", expand=True, pady=(12, 0))
+        self.draw()
+
+    def covered(self):
+        """Whether a screen of its own (learning, or the kitchen) is on show in the place of the desk."""
+        return self.learning_on or self.kitchen_on
+
+    # ---- the kitchen ----
+
+    def toggle_kitchen(self):
+        """The kitchen symbol was pressed."""
+        if self.kitchen_on:
+            self.leave_kitchen()
+        else:
+            self.cook()
+
+    def cook(self):
+        """Put the kitchen in the place of everything below the top row. The desk is left as it is, out of sight;
+        the kitchen opens again by itself at the next start, until the desk is chosen."""
+        from lab.tools import usage
+
+        if self.kitchen_on:
+            return self.kitchen
+        if self.learning_on:
+            self.leave_learning()
+        if self.kitchen is None:
+            from lab.kitchen.screen import Kitchen
+
+            self.kitchen = Kitchen(self, self.page)
+        self.chooser.close()
+        self.search.close()
+        self.search.icon.place_forget()
+        self.body.pack_forget()
+        self.names.pack_forget()
+        self.kitchen.frame.pack(fill="both", expand=True, pady=(12, 0))
+        self.kitchen_on = True
+        self.kitchen_symbol.configure(bg=TILE, highlightbackground=ACCENT)
+        self.kitchen_glyph.configure(bg=TILE, fg=ACCENT)
+        self.studio.remember(kitchen=True)
+        usage.record(self.studio.folder, "open", "Kitchen")
+        self.kitchen.shown()
+        self.draw()
+        return self.kitchen
+
+    def leave_kitchen(self):
+        """Bring the desk back, as it was."""
+        from lab.tools import usage
+
+        self.kitchen.hidden()
+        self.kitchen.frame.pack_forget()
+        self.kitchen_on = False
+        self.kitchen_symbol.configure(bg=PAPER, highlightbackground=RULE)
+        self.kitchen_glyph.configure(bg=PAPER, fg=SOFT)
+        self.studio.remember(kitchen=False)
+        usage.record(self.studio.folder, "close", "Kitchen")
         self.names.pack(side="right")
         self.search.show_icon()
         self.body.pack(fill="both", expand=True, pady=(12, 0))
@@ -1989,6 +2067,8 @@ class Desk:
             self.breathe()
             self.show_working()
             self.show_placeholder()
+            if self.kitchen_on:
+                self.kitchen.tick()
             self.come_forward()
         finally:
             self.clock = self.root.after(80, self.tick)

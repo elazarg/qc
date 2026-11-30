@@ -979,10 +979,7 @@ class Studio:
 
     def named(self, row, column, setting, side=None):
         """A copy of the sound with one block set to one of its model's named settings, put on the same side."""
-        from lab.sound import catalog
-
-        side = side or self.state.side
-        sound = self.sound(side)
+        sound = self.sound(side or self.state.side)
         block = sound.chain.block(row, column) if sound else None
         if block is None:
             return
@@ -990,18 +987,65 @@ class Studio:
         if not values:
             self.say(f"{setting} is not a named setting of {block.name}.")
             return
-        info = catalog.model(block.model)
+        self.set_block(row, column, values, setting, side)
+
+    def set_block(self, row, column, values, title, side=None):
+        """A copy of the sound with one block's controls set to display values ({control name: value}), put on
+        the same side and said as "{block}: {title}". A control the model does not have is passed over."""
+        side = side or self.state.side
+        sound = self.sound(side)
+        block = sound.chain.block(row, column) if sound else None
+        if block is None:
+            return
+        info = block.info
         for name, value in values.items():
             try:
                 block = block.set_display(info.index(name), value)
-            except (KeyError, ValueError):
+            except (KeyError, ValueError, TypeError):
                 continue
-        chain = sound.chain.with_block(row, column, block)
-        copy = Sound(f"{sound.name}"[:24], chain, {"kind": "revised", "from": sound.id,
-                                                   "request": f"{block.name}: {setting}"},
+        self._revised(side, sound, sound.chain.with_block(row, column, block), f"{block.name}: {title}")
+
+    def substitute(self, row, column, model_id, side=None):
+        """A copy of the sound with one block replaced by another model (`chain.substituted`: like-named controls
+        carried across), put on the same side. Refused, and said, when the processing the unit has for that row's
+        pair would not hold it."""
+        from lab.sound import catalog
+        from lab.sound.chain import substituted
+
+        side = side or self.state.side
+        sound = self.sound(side)
+        block = sound.chain.block(row, column) if sound else None
+        info = catalog.model(model_id)
+        if block is None or info is None:
+            return
+        pair = {row // 2 * 2, row // 2 * 2 + 1}
+        load = knowledge.weigh([info.id if (r, c) == (row, column) else found.model
+                                for r, c, found in sound.chain.blocks if r in pair])
+        if not load.fits:
+            self.fault(f"No room on the Quad Cortex for the {info.name} with the rest of this sound.")
+            return
+        chain = sound.chain.with_block(row, column, substituted(block, model_id))
+        self._revised(side, sound, chain, f"{block.name} → {info.name}")
+
+    def switch_block(self, row, column, side=None):
+        """A copy of the sound with one block switched off, or on again, put on the same side. A block switched
+        by scene is left as it is: which scene would be meant cannot be told."""
+        from dataclasses import replace
+
+        side = side or self.state.side
+        sound = self.sound(side)
+        block = sound.chain.block(row, column) if sound else None
+        if block is None or isinstance(block.bypass, tuple):
+            return
+        said = f"{block.name} {'on again' if block.bypass else 'off'}"
+        self._revised(side, sound, sound.chain.with_block(row, column, replace(block, bypass=not block.bypass)), said)
+
+    def _revised(self, side, sound, chain, said):
+        """A copy of `sound` with another chain and the same knob positions, put on `side`, and `said`."""
+        copy = Sound(f"{sound.name}"[:24], chain, {"kind": "revised", "from": sound.id, "request": said},
                      parent=sound.id, knobs=dict(sound.knobs), explanation=sound.explanation)
         self.put(side, copy)
-        self.say(f"{block.name}: {setting}.")
+        self.say(said + ".")
 
     def difference(self):
         """What listening heard differ between A and B, in plain words, when both were heard as they play now."""

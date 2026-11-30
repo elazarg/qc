@@ -131,6 +131,43 @@ class Block:
         return info.name if info else f"model {self.model}"
 
 
+NUMBERS = ("float", "fader", "int")      # kinds of control whose display value means the same on another model
+
+
+def substituted(block, model_id):
+    """A block of another model in this one's place. Its switching and footswitch stay; each number of a control
+    the two models name alike is carried across as the same display value, held within the new control's range
+    (scene by scene, when it differs by scene). What the new model has no like control for is left to the unit.
+    Expression assignments name the old model's controls, and are not carried."""
+    old, new = block.info, catalog.model(model_id)
+    params = {}
+    if old is not None and new is not None:
+        theirs = {}
+        for param in new.params:
+            theirs.setdefault(param.name, []).append(param)
+        seen = {}
+        for param in old.params:
+            nth = seen[param.name] = seen.get(param.name, -1) + 1
+            alike = theirs.get(param.name, [])
+            value = block.values.get(param.index)
+            if value is None or nth >= len(alike) or param.kind not in NUMBERS or alike[nth].kind not in NUMBERS:
+                continue
+            target = alike[nth]
+
+            def across(stored, param=param, target=target):
+                shown = catalog.to_display(old.id, param.index, stored)
+                shown = shown if target.low is None else max(target.low, shown)
+                shown = shown if target.high is None else min(target.high, shown)
+                return catalog.to_norm(new.id, target.index, shown)
+
+            try:
+                params[target.index] = (tuple(across(each) for each in value) if isinstance(value, tuple)
+                                        else across(value))
+            except (TypeError, ValueError, ZeroDivisionError):
+                continue
+    return Block(int(model_id), params, block.bypass, (), block.stomp)
+
+
 @dataclass(frozen=True)
 class Row:
     cells: tuple = (None,) * COLUMNS

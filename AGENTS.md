@@ -61,7 +61,7 @@ fed with files that hold the player's presets (keep them in the data folder or `
 - **One window.** No dialogs, no pop-up windows, no keyboard shortcuts. A feature opens as a panel of the desk,
   and the desk stays sparse: what is rarely needed is disclosed on request, in place. A list that drops down
   (the instrument chooser) and the words of a hint are frames placed over the window's own content, never a
-  window or a `tk.Menu`. Learning the guitar is the one thing that takes the whole screen below the top row.
+  window or a `tk.Menu`. Two things take the whole screen below the top row: learning the guitar, and the kitchen (the player's own alternative to the desk, in the words of cooking).
 - **Few words on the screen.** A sentence that explains how something works, and does not change with what
   is happening, is left out when the control's name says it, and otherwise goes behind a `hint`
   (`lab/desk/hints.py`). Names, values, results and the status line stay in the open.
@@ -81,6 +81,7 @@ fed with files that hold the player's presets (keep them in the data folder or `
   cut from); *setting* (a position of the guitar's pickup selector, and nothing else: a model's settings are
   *named settings*); *listen* (the app measuring a sound silently, and nothing else: how loud the player hears
   it is the *volume*); *reference* (a preset kept for Tone search). Check new text against this list.
+  The kitchen (`lab/kitchen`) has a language of its own, listed in `lab/kitchen/larder.py` (*dish*, *ingredient*, *course*, *preparation*, *substitute*, *taste*, *recipe*, *order*), used only on its screen; what it shares with the desk (A and B, the phrase, the status line) keeps the desk's words.
 - **The instrument is global.** It is chosen in the top row and everything follows it at once; nothing keeps
   an instrument of its own.
 - **Name what is measured.** A measurement is named for the quantity it measures. A conclusion drawn from it

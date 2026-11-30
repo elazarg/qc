@@ -48,6 +48,7 @@ GLYPH = {
     "sounds": "",                       # a shelf of books: every sound kept, and what is on the unit
     "guitar": "",                       # a microphone: what comes in from the guitar
     "difference": "",                   # two squares over each other: B laid over A
+    "kitchen": "",                      # a pot on the boil: the kitchen (`lab.kitchen`)
 }
 
 

@@ -200,7 +200,22 @@ class Gallery:
             self.shoot(f"learning-{view.split()[0].lower()}", lambda view=view: self.learn(view))
         desk.leave_learning()
         self.pump()
+        self.kitchen()
         desk.close()
+
+    def kitchen(self):
+        desk, studio = self.desk, self.studio
+        self.shoot("kitchen", desk.cook)
+        kitchen = desk.kitchen
+        self.shoot("kitchen-recipe", lambda: kitchen.open_recipe(kitchen_first_recipe()))
+        sound = studio.sound(studio.state.side)
+        if sound is not None and sound.chain.blocks:
+            amp = next(((r, column) for r, column, block in sound.chain.blocks
+                        if "Amplifier" in getattr(block.info, "category", "")), sound.chain.blocks[0][:2])
+            self.shoot("kitchen-ingredient", lambda: kitchen.pick(*amp))
+            self.shoot("kitchen-every-substitute", kitchen.toggle_every_substitute)
+        desk.leave_kitchen()
+        self.pump()
 
     def learn(self, view):
         shown = self.desk.learn(view)
@@ -211,6 +226,12 @@ class Gallery:
             learner = shown.learner
             if learner is None or (learner.job is None and not learner.queued):
                 break
+
+
+def kitchen_first_recipe():
+    from lab.kitchen.larder import cookbook
+
+    return cookbook()[0]["target"]
 
 
 def shown_words(root):
