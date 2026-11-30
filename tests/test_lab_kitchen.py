@@ -136,11 +136,37 @@ class KitchenTest(DeskCase):
         self.assertIn("Watt D103 Normal", self.texts(kitchen.dish))
         self.assertNotIn("Digital Delay (ST)", self.texts(kitchen.dish))
 
-    def test_a_courses_ingredients_share_a_line_when_the_dish_has_room_from_the_moment_it_is_shown(self):
+    def test_the_three_courses_stand_side_by_side_and_an_empty_one_keeps_its_place(self):
         kitchen = self.cook()
-        base = kitchen.courses[0][1]
-        self.assertEqual(len(base), 2)
-        self.assertEqual(base[0].winfo_y(), base[1].winfo_y())
+        for size in (DEFAULT_SIZE, SMALLEST_SIZE):
+            self.resize(size)
+            panels = [kitchen.courses[course] for course in larder.COURSES]
+            self.assertEqual(len({panel.winfo_rooty() for panel in panels}), 1, size)
+            lefts = [panel.winfo_rootx() for panel in panels]
+            self.assertEqual(lefts, sorted(lefts), size)
+            widths = [panel.winfo_width() for panel in panels]
+            self.assertLessEqual(max(widths) - min(widths), 1, size)        # the same, but for rounding
+            for name in kitchen.names:                  # every name inside its course
+                self.assertTrue(inside(name, name.master.master), (size, name.cget("text")))
+
+    def test_a_taste_shows_its_position_by_its_handle_and_says_it_with_the_desks_name_on_hover(self):
+        from lab.desk.knob_track import KnobTrack
+
+        kitchen = self.cook()
+        tracks = [child for child in self.all_children(kitchen.dish) if isinstance(child, KnobTrack)]
+        self.assertTrue(tracks)
+        self.assertTrue(all(not track.find_withtag("figures") for track in tracks))
+        tracks[0].event_generate("<Enter>")
+        self.root.update()
+        said = [child.cget("text") for child in self.root.winfo_children() if child.winfo_class() == "Label"]
+        tracks[0].event_generate("<Leave>")
+        self.assertEqual(said, ["Heat +0.00 · Distortion on the desk"])
+
+    def test_an_empty_plate_says_where_a_dish_comes_from(self):
+        kitchen = self.cook()
+        self.studio.set(a=None, side="a")
+        self.pump()
+        self.assertIn("Order below, or cook something from the cookbook.", self.texts(kitchen.dish))
 
     def test_a_substitute_from_the_card_replaces_the_ingredient_on_the_desk_and_undo_takes_it_back(self):
         kitchen = self.cook()
@@ -212,8 +238,8 @@ class KitchenTest(DeskCase):
             kitchen.open_recipe(target)
             self.root.update()
             cook = next(child for child in self.all_children(kitchen.card_place)
-                        if hasattr(child, "words") and child.words.cget("text") == "Cook it")
-            cook.words.event_generate("<ButtonRelease-1>")
+                        if child.winfo_class() == "Button" and child.cget("text") == "Cook it")
+            cook.invoke()
         self.assertEqual([call.args[0] for call in asked.call_args_list], ["something warm", target])
         self.assertEqual(kitchen.order.get(), "")
 

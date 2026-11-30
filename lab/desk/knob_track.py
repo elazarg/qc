@@ -17,9 +17,11 @@ class KnobTrack(tk.Canvas):
     """A knob from `low` (-1 or 0) to 1. `pressed()` is called when a drag starts and `released(value)` when it
     ends."""
 
-    def __init__(self, parent, low, value, color, *, pressed, released):
-        super().__init__(parent, width=LENGTH + FIGURES + 2 * RADIUS, height=HEIGHT, bg=parent["bg"],
-                         highlightthickness=0, borderwidth=0, cursor="sb_h_double_arrow")
+    def __init__(self, parent, low, value, color, *, pressed, released, length=LENGTH, figures=True):
+        """`length` is the track's in pixels; without `figures` the position is shown by the handle alone."""
+        super().__init__(parent, width=length + (FIGURES if figures else 0) + 2 * RADIUS, height=HEIGHT,
+                         bg=parent["bg"], highlightthickness=0, borderwidth=0, cursor="sb_h_double_arrow")
+        self.length, self.figures = length, figures
         self.low, self.value, self.color = float(low), float(value), color
         self.pressed, self.released = pressed, released
         self.bind("<Button-1>", self.press)
@@ -28,10 +30,10 @@ class KnobTrack(tk.Canvas):
         self.draw()
 
     def x_of(self, value):
-        return RADIUS + (value - self.low) / (1 - self.low) * LENGTH
+        return RADIUS + (value - self.low) / (1 - self.low) * self.length
 
     def value_at(self, x):
-        value = self.low + (x - RADIUS) / LENGTH * (1 - self.low)
+        value = self.low + (x - RADIUS) / self.length * (1 - self.low)
         return round(max(self.low, min(1., round(value / STEP) * STEP)), 2)
 
     def draw(self):
@@ -39,14 +41,15 @@ class KnobTrack(tk.Canvas):
         y = HEIGHT / 2
         rest = self.x_of(max(self.low, 0.))
         at = self.x_of(self.value)
-        self.create_line(RADIUS, y, RADIUS + LENGTH, y, fill=RULE, width=3)
+        self.create_line(RADIUS, y, RADIUS + self.length, y, fill=RULE, width=3)
         self.create_line(rest, y - 6, rest, y + 6, fill=DIM, width=1, tags="rest")
         if abs(at - rest) >= 1:
             self.create_line(rest, y, at, y, fill=self.color, width=3, tags="bar")
         self.create_oval(at - RADIUS, y - RADIUS, at + RADIUS, y + RADIUS, fill=self.color, outline="",
                          tags="handle")
-        self.create_text(LENGTH + 2 * RADIUS + FIGURES, y, text=f"{self.value:+.2f}", anchor="e",
-                         fill=SUBTLE if self.value else DIM, font=(FONT, 9), tags="figures")
+        if self.figures:
+            self.create_text(self.length + 2 * RADIUS + FIGURES, y, text=f"{self.value:+.2f}", anchor="e",
+                             fill=SUBTLE if self.value else DIM, font=(FONT, 9), tags="figures")
 
     def press(self, event):
         self.pressed()

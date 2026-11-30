@@ -103,8 +103,8 @@ class Gallery:
                 self.pump()
             for width, height in SIZES:
                 self.root.geometry(f"{width}x{height}")
-                self.root.update()
-                self.root.update()
+                for _ in range(4):          # a screen laid out in steps (the kitchen) is drawn whole by then
+                    self.root.update()
                 picture.save(self.root, str(self.out / f"{name}-{width}.png"))
                 if (width, height) == support.DEFAULT_SIZE:
                     self.words.append((name, shown_words(self.root)))
