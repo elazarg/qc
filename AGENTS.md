@@ -81,7 +81,7 @@ fed with files that hold the player's presets (keep them in the data folder or `
   cut from); *setting* (a position of the guitar's pickup selector, and nothing else: a model's settings are
   *named settings*); *listen* (the app measuring a sound silently, and nothing else: how loud the player hears
   it is the *volume*); *reference* (a preset kept for Tone search). Check new text against this list.
-  The kitchen (`lab/kitchen`) has a language of its own, listed in `lab/kitchen/larder.py` (*dish*, *ingredient*, *course*, *preparation*, *substitute*, *taste*, *recipe*, *your recipes*, *specials*, *send it back*, *order*), used only on its screen; what it shares with the desk (A and B, the phrase, the status line) keeps the desk's words.
+  The kitchen (`lab/kitchen`) has a language of its own, listed in `lab/kitchen/larder.py` (*dish*, *ingredient*, *course*, *preparation*, *substitute*, *taste*, *recipe*, *your recipes*, *ideas*, *too …*, *sous-chef*); the player is the chef and the app the sous-chef, never the other way round, used only on its screen; what it shares with the desk (A and B, the phrase, the status line) keeps the desk's words.
 - **The instrument is global.** It is chosen in the top row and everything follows it at once; nothing keeps
   an instrument of its own.
 - **Name what is measured.** A measurement is named for the quantity it measures. A conclusion drawn from it

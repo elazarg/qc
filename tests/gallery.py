@@ -205,7 +205,7 @@ class Gallery:
 
     def kitchen(self):
         desk, studio = self.desk, self.studio
-        self.shoot("kitchen", desk.cook)                    # a round is on: the specials are open
+        self.shoot("kitchen", desk.cook)                    # a round is on: its ideas are open
         kitchen = desk.kitchen
         studio.mark("keeper")
         self.shoot("kitchen-recipe", lambda: (kitchen.open_page("Cookbook"),

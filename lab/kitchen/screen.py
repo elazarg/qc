@@ -10,13 +10,15 @@ A second way to the same studio, for thinking of a sound as a dish (`lab.kitchen
 is on A and B, the phrase, the knobs and undo are the desk's own: whatever is done here is there on the desk, and
 the other way round.
 
-It is light, as a kitchen is: white counters on a warm white wall, under the desk's dark top row. At the top,
-the two plates (A and B; the one chosen is the dish shown), and beside them tasting: the guitar, the phrase once
-and round, and undo. Below, the dish: its three courses side by side, each ingredient a tile to click; under
-them its tastes (Shape knobs, three to a line) and what it can be sent back for. Beside the dish, a card with three pages: the
-specials (the round's designs), the cookbook (the player's own recipes, then documented sounds) and this dish
+The player is the chef; the kitchen and its sous-chef help, quietly, or when asked (docs/KITCHEN.md). It is
+light, as a kitchen is: white counters on a warm white wall, under the desk's dark top row. At the top, the two
+plates (A and B; the one chosen is the dish shown), and beside them tasting: the guitar, the phrase once and
+round, and undo. Below, the dish: its three courses side by side, each ingredient a tile to click; under
+them its tastes (Shape knobs, three to a line) and what the chef finds it too much of. Beside the dish, a card with three pages: the
+ideas the sous-chef brought when asked (the round's designs), the cookbook (the player's own recipes, then
+documented sounds) and this dish
 written as a recipe, with the heart that keeps it; an ingredient picked on the dish takes the card's place, with
-its preparations and substitutes. At the bottom, the order line and the kitchen's own status line.
+its preparations and substitutes. At the bottom, the line where the sous-chef is asked for something, and the kitchen's own status line.
 """
 
 import tkinter as tk
@@ -46,14 +48,14 @@ SIDE = {"a": "#2f66d0", "b": "#c0601a"}
 
 CARD = 370              # the card's width, in pixels
 TEXT = CARD - 44        # the width the card's sentences wrap at
-ORDER = "What shall we cook?"
+ASK = "Ask the sous-chef for a sound, a song or a change"
 # Each course's symbol: the staples, a drop of something, a sprig of leaves. The cookbook is a book.
 COURSE_GLYPHS = {"Base": "", "Seasoning": "", "Garnish": ""}
 BOOK = ""
 GAP = 10                # between the parts of the counter
 TRACK = 96              # a taste's track, in pixels: three to a line fit the dish at the smallest window
 ACROSS = 3              # tastes to a line
-PAGES = ("Specials", "Cookbook", "This dish")
+PAGES = ("Ideas", "Cookbook", "This dish")
 
 
 def counter(parent, **options):
@@ -121,7 +123,7 @@ class Kitchen:
         self.on = False
         self.picked = None              # (side, row, column) of the ingredient whose card is open
         self.page = "Cookbook"          # the card's page while no ingredient is picked
-        self.round_seen = None          # the round the specials were last opened for: a new one opens them
+        self.round_seen = None          # the round whose ideas were last opened: new ones open when they arrive
         self.recipe = None              # the recipe opened in the cookbook, by its target
         self.every_substitute = False   # whether the card lists every substitute, or those that go with the dish
         self.dragging = False           # a taste is being turned: the dish is left as it is
@@ -176,14 +178,14 @@ class Kitchen:
         # From the bottom up, so that in a small window the dish gives way and these are never squeezed.
         self.line = tk.Label(frame, bg=WALL, fg=INK, font=(FONT, 10), anchor="w", justify="left")
         self.line.pack(side="bottom", fill="x", pady=(6, 0))
-        order = counter(frame)
-        order.pack(side="bottom", fill="x", pady=(GAP + 2, 0))
-        self.order = tk.Entry(order, font=(FONT, 12), bg=COUNTER, fg=INK, relief="flat", insertbackground=INK)
-        self.order.pack(side="left", fill="x", expand=True, ipady=8, padx=12)
-        self.order.bind("<Return>", lambda _: self.place_order())
-        self.order_words = tk.Label(order, text=ORDER, bg=COUNTER, fg=DIM, font=(FONT, 12), cursor="xterm")
-        self.order_words.bind("<ButtonRelease-1>", lambda _: self.order.focus_set())
-        self.show_order_words()
+        asking = counter(frame)
+        asking.pack(side="bottom", fill="x", pady=(GAP + 2, 0))
+        self.ask_line = tk.Entry(asking, font=(FONT, 12), bg=COUNTER, fg=INK, relief="flat", insertbackground=INK)
+        self.ask_line.pack(side="left", fill="x", expand=True, ipady=8, padx=12)
+        self.ask_line.bind("<Return>", lambda _: self.ask())
+        self.ask_words = tk.Label(asking, text=ASK, bg=COUNTER, fg=DIM, font=(FONT, 12), cursor="xterm")
+        self.ask_words.bind("<ButtonRelease-1>", lambda _: self.ask_line.focus_set())
+        self.show_ask_words()
 
         middle = tk.Frame(frame, bg=WALL)
         middle.pack(fill="both", expand=True, pady=(GAP + 2, 0))
@@ -217,7 +219,7 @@ class Kitchen:
                             fg=FAULT if fault else INK if text else DIM)
 
     def tick(self):
-        self.show_order_words()
+        self.show_ask_words()
 
     # ---- drawing ----
 
@@ -239,9 +241,9 @@ class Kitchen:
                 press.configure(bg=mix(PLAYING, COUNTER, .22) if state.mode == mode else COUNTER,
                                 fg=FAINT if self.desk.unable(mode) else INK)
         self.undo.configure(fg=SOFT if studio.history else FAINT)
-        # A new round opens the specials, once: the chef's three are what is new.
+        # Ideas the chef asked for open when they arrive, once: they are what was waited for.
         if state.round and state.round != self.round_seen and not state.blind:
-            self.round_seen, self.page, self.picked = state.round, "Specials", None
+            self.round_seen, self.page, self.picked = state.round, "Ideas", None
         sound = None if state.blind else studio.sound(state.side)
         if self.picked and (sound is None or self.picked[0] != state.side
                             or sound.chain.block(*self.picked[1:]) is None):
@@ -270,7 +272,7 @@ class Kitchen:
             empty.pack(fill="x", pady=(60, 0))
             tk.Label(empty, text=GLYPH["kitchen"], font=icon_font(40), bg=WALL, fg=FAINT).pack()
             said = ("Hidden while you compare blind." if self.studio.state.blind
-                    else "Order below, or cook something from the cookbook.")
+                    else "Ask the sous-chef below, or prep something from the cookbook.")
             tk.Label(empty, text=said, bg=WALL, fg=SUBTLE, font=(FONT, 10)).pack(pady=(8, 0))
             return
         side = self.studio.state.side
@@ -317,10 +319,11 @@ class Kitchen:
                 named(track, lambda track=track, key=key, word=word:
                       f"{word} {track.value:+.2f} · {knob_table.KNOBS[key][0]} on the desk")
         if complaints:
-            # Sent back for the same thing again, the next remedy is tried (`Studio.ask`).
+            # What the chef tastes too much of, said with a click; the sous-chef's remedy follows, and said again,
+            # the next one (`Studio.ask`).
             back = tk.Frame(panel, bg=COUNTER)
             back.pack(fill="x", pady=(10 if tastes else 0, 0))
-            heading(back, "Send it back").pack(side="left", anchor="n", padx=(0, 8), pady=(5, 0))
+            heading(back, "Too").pack(side="left", anchor="n", padx=(0, 8), pady=(5, 0))
             holder = tk.Frame(back, bg=COUNTER)
             holder.pack(side="left", fill="x", expand=True)
             self.complaint_chips = chips = [chip(holder, complaint, lambda remark=remark: self.studio.ask(remark))
@@ -381,8 +384,8 @@ class Kitchen:
         view.pack(fill="both", expand=True)
         if block is not None:
             self.ingredient(card, sound, block)
-        elif self.page == "Specials":
-            self.specials(card)
+        elif self.page == "Ideas":
+            self.ideas(card)
         elif self.page == "This dish":
             self.this_dish(card, sound)
         else:
@@ -458,12 +461,13 @@ class Kitchen:
             part.bind("<ButtonRelease-1>", lambda _: action())
         return found
 
-    def specials(self, card):
-        """The chef's specials: the round's three designs, each put on B by a click, and three more."""
+    def ideas(self, card):
+        """What the sous-chef brought for what the chef asked: the round's three designs, each put on B by a click,
+        and three more on request."""
         studio = self.studio
         found = studio.round()
         if not found:
-            words(card, "Order something, and the kitchen offers three dishes for it.", color=SUBTLE).pack(fill="x")
+            words(card, "Ask the sous-chef for something, and three ideas come here.", color=SUBTLE).pack(fill="x")
             return
         if found.get("request"):
             words(card, f"For “{found['request']}”", color=SUBTLE).pack(fill="x", pady=(0, 8))
@@ -480,7 +484,7 @@ class Kitchen:
 
     def cookbook(self, card):
         """The cookbook: the player's own recipes (the sounds kept), then documented sounds, one opened at a time
-        with what goes into it and Cook it."""
+        with what goes into it and Prep it."""
         studio = self.studio
         kept = larder.yours(studio.store)
         if kept:
@@ -509,12 +513,12 @@ class Kitchen:
                     words(line, str(step["settings"]), wrap=TEXT - 20).pack(fill="x")
             under = tk.Frame(entry, bg=entry["bg"])
             under.pack(fill="x", pady=(10, 2))
-            button(under, "Cook it", lambda target=target: studio.ask(target), color=LINK).pack(side="left")
+            button(under, "Prep it", lambda target=target: studio.ask(target), color=LINK).pack(side="left")
             if recipe.get("documented_gear"):
                 hint(under, str(recipe["documented_gear"]), color=DIM).pack(side="left", padx=(6, 0))
 
     def this_dish(self, card, sound):
-        """The dish written as a recipe: what it was ordered as, its method in the chain's order with the amounts
+        """The dish written as a recipe: what was asked for, its method in the chain's order with the amounts
         stated, the tastes it was seasoned to; and the heart that keeps it among the player's recipes."""
         if sound is None:
             words(card, "Nothing on this plate yet.", color=SUBTLE).pack(fill="x")
@@ -522,7 +526,7 @@ class Kitchen:
         words(card, sound.name, color=INK, size=12, bold=True).pack(fill="x")
         request = sound.origin.get("request")
         if request:
-            words(card, f"Ordered as “{request}”", color=DIM).pack(fill="x", pady=(2, 0))
+            words(card, f"Asked for “{request}”", color=DIM).pack(fill="x", pady=(2, 0))
         kept = "keeper" in sound.marks
         keep = chip(card, "Kept in your recipes" if kept else "Keep in your recipes",
                     lambda: self.studio.mark("keeper"), glyph=GLYPH["kept" if kept else "keep"],
@@ -574,16 +578,17 @@ class Kitchen:
         if sound is not None:
             self.studio.turn({**sound.knobs, key: value})
 
-    def place_order(self):
-        text = self.order.get()
-        self.order.delete(0, "end")
+    def ask(self):
+        """What was typed goes to the sous-chef, as the desk's ask line sends it."""
+        text = self.ask_line.get()
+        self.ask_line.delete(0, "end")
         self.studio.ask(text)
-        self.show_order_words()
+        self.show_ask_words()
 
-    def show_order_words(self):
-        """The words in the order line while nothing is typed in it."""
-        empty = not self.order.get()
-        if empty and not self.order_words.winfo_manager():
-            self.order_words.place(x=13, rely=.5, anchor="w")
-        elif not empty and self.order_words.winfo_manager():
-            self.order_words.place_forget()
+    def show_ask_words(self):
+        """The words in the asking line while nothing is typed in it."""
+        empty = not self.ask_line.get()
+        if empty and not self.ask_words.winfo_manager():
+            self.ask_words.place(x=13, rely=.5, anchor="w")
+        elif not empty and self.ask_words.winfo_manager():
+            self.ask_words.place_forget()

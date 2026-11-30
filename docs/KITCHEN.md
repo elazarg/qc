@@ -5,6 +5,18 @@ cooking, and the player a cook who tastes as they go. The first kitchen (`lab/ki
 parts instead: blocks became ingredients, block categories became courses, Shape knobs became tastes. It kept
 the engineer's divide (what the blocks are) and gave it a cook's words.
 
+## Who cooks
+
+**The player is the chef.** The app is the kitchen and a sous-chef: it helps in whatever way it can, as
+unnoticeably as it can, or when it is asked. It does not cook for the player, and it does not serve them: there
+are no "chef's specials" and no dishes to send back. What it does on its own (listening, matching levels,
+keeping every take) stays quiet, and its results are there when the chef looks; what is prominent or costly
+(three ideas from the sous-chef, walking the line, tasting after every turn) happens when the chef asks.
+
+Everything below is read in that light.
+
+## What a cook thinks in
+
 A cook does not think in appliances. A cook thinks in what the eater will perceive, and in what each technique
 does to that perception. This page carries the analogy over at that level: what holds, why it holds, what the
 app already measures for it, and where it breaks. The last section proposes what the kitchen becomes.
@@ -142,8 +154,11 @@ It gives the player what the finished dish cannot:
 The two time axes meet here: the palate is the note's own time (first bite to finish), the line is its
 journey through the kitchen. The chef watches one note's palate change from station to station.
 
-The cost is time: one listening per station, about half a minute each on the unit. So the line is walked on
-request, kept by the chain's digest up to each station, and walked again only for the stations after a change.
+The cost is time: one listening per station, about half a minute each on the unit. The app already listens to
+sounds by itself while the unit is free (`Listening.use_free_unit`); the stations are listened to the same way,
+quietly, kept by the chain's digest up to each station, and again only for the stations after a change. When the
+chef looks at the line, what is known is there; a station not yet listened to says so, and can be listened to at
+once on request.
 
 ## Where it breaks, usefully
 
@@ -159,7 +174,8 @@ request, kept by the chain's digest up to each station, and walked again only fo
 
 0. **The line**, as the kitchen's centre: the chain as stations in order, the produce coming in at one end and
    the dish leaving at the pass; one note followed through it in slow motion, from what was measured at each
-   station; any station stopped at and tasted. *Built on silent listening of the chain cut after each station.*
+   station; any station stopped at and tasted. *Built on silent listening of the chain cut after each station,
+   done while the unit is free.*
 1. **The palate**, in place of the block-category courses: the dish as a shape in time (first bite, middle,
    finish) with its measured notes under each part, and the Shape knobs that act there; beside it the balance
    of the basic qualities, as one profile against the aim. *Built on measurements the app already makes.*
@@ -173,3 +189,13 @@ request, kept by the chain's digest up to each station, and walked again only fo
 
 The first two change the most for the least: the palate is a new way to see what is already measured, and
 tasting as you go is a new way to use what is already there.
+
+### What the kitchen built so far says, and what it should say
+
+| Now | Who it makes the cook | Instead |
+|---|---|---|
+| "What shall we cook?" | the app, with the player | "Ask the sous-chef…": the player asks for help |
+| Specials, opened by themselves | the app (the chef's specials) | **Ideas**: what the sous-chef brought when asked |
+| Send it back | the player as a diner | **Too …** (hot, sharp, muddy…): the cook's own judgement while tasting, with the sous-chef's remedy |
+| Cook it | the app | **Prep it**: the sous-chef preps the recipe, the cook finishes it |
+| Ordered as "…" | the player as a customer | **Asked for** "…" |

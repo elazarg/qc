@@ -13,10 +13,10 @@ The kitchen (`lab.kitchen.screen`) speaks of sound as cooking. Its words, and wh
     recipe        a documented sound from the cookbook (`gear.json`'s recipes); the dish's own recipe is its
                   chain written out in order, with the amounts stated and the tastes it was seasoned to
     your recipes  the sounds the player kept (the heart on the desk)
-    specials      the round's three designs, and three more on request
-    send it back  a remark in players' words (the desk's ask line takes the same), from a short list of what a
-                  dish can be wrong in (`COMPLAINTS`)
-    order         a request, typed as on the desk's ask line
+    ideas         what the sous-chef brought when asked: the round's three designs, and three more on request
+    too …         what the chef tastes too much of (too hot, too sharp, muddy…), said as a remark in players' words
+                  (the desk's ask line takes the same) from a short list (`COMPLAINTS`); the sous-chef's remedy follows
+    sous-chef     the app: it helps quietly, or when asked; the player is the chef (docs/KITCHEN.md)
 
 Nothing here draws or writes: the screen draws, and `Studio` changes the sound.
 """
@@ -38,10 +38,10 @@ TASTES = (("drive", "Heat"), ("brightness", "Zest"), ("texture", "Grain"), ("pun
           ("body", "Richness"), ("space", "Aroma"), ("jazz", "Sweetness"))
 
 
-# What a dish can be sent back for, and the remark in players' words that is said for it (`lab.sound.words`).
-COMPLAINTS = (("Too hot", "too distorted"), ("Too mild", "too clean"), ("Too sharp", "harsh"),
-              ("Fizzy", "fizzy"), ("Muddy", "muddy"), ("Thin", "thin"), ("Dull", "too dark"),
-              ("Too wet", "too wet"), ("Too dry", "too dry"))
+# What the chef can taste too much of, each after "Too", and the remark in players' words said for it
+# (`lab.sound.words`).
+COMPLAINTS = (("hot", "too distorted"), ("mild", "too clean"), ("sharp", "harsh"), ("fizzy", "fizzy"),
+              ("muddy", "muddy"), ("thin", "thin"), ("dull", "too dark"), ("wet", "too wet"), ("dry", "too dry"))
 
 
 def course(block):
@@ -132,8 +132,8 @@ def substitutes(block, chain):
 
 
 def complaints(available):
-    """What a dish whose chain has these Shape knobs can be sent back for, as (complaint, remark): only those
-    with a remedy it can take, so that sending one back never becomes a request to the assistant."""
+    """What a dish whose chain has these Shape knobs can be found too much of, as (word, remark): only those
+    with a remedy it can take, so that saying one never becomes a request to the assistant."""
     from lab.sound import words
 
     usable = set(available)
