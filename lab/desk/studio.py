@@ -139,6 +139,7 @@ class Studio:
         self.said_stale = False           # the remark about tables from another firmware was made
         self.showing = None               # the making-ready of A and B in flight
         self.shows = self.plays = 0       # counted, so that only the newest one's outcome is acted on
+        self.presented = None             # (side, sound id) last put on the unit to play alone
         self.level_sent = {}              # side -> the level and peak limit last asked of the unit
         self.prepared_audition = None     # temporary chains and their clean level compensation
         self.refused_audition = None
@@ -707,6 +708,10 @@ class Studio:
             side = "a" if side == "b" else "b"
             self._set(side=side)
         sound = self.sound(side)
+        # A change to the sound playing (or Undo of one) is written in place; another sound is recalled.
+        before, self.presented = self.presented, (side, sound.id)
+        changed = before is not None and before[0] == side and before[1] != sound.id and (
+            sound.parent == before[1] or self._parent(before[1]) == sound.id)
         revision = self.state.revision
         self.shows += 1
         key = self.showing = ("show", self.shows)
@@ -747,7 +752,15 @@ class Studio:
             self.live = False
             self._set(mode=None, shown=None, status=str(error), status_kind="fault")
 
-        self.later(self.host.call("present", side, planned[side == "b"][0]), shown, failed, doing=key)
+        self.later(self.host.call("present", side, planned[side == "b"][0], revision=changed), shown, failed,
+                   doing=key)
+
+    def _parent(self, sound_id):
+        """The sound a sound was made from, or None."""
+        try:
+            return self.store.sound(sound_id).parent
+        except Exception:  # noqa: BLE001  gone or unreadable: no relation to tell
+            return None
 
     def compare(self, on=None):
         """Compare A and B side by side, or go back to playing the sound chosen. Comparing puts both on one preset,
@@ -1119,6 +1132,23 @@ class Studio:
             return
         said = f"{block.name} {'on again' if block.bypass else 'off'}"
         self._revised(side, sound, sound.chain.with_block(row, column, replace(block, bypass=not block.bypass)), said)
+
+    def volume(self, change_db, side=None):
+        """The sound on a side made louder or quieter by `change_db`, in its own level and saved with it
+        (`levels.with_volume`: the output faders, then a clean trim at the end; never the amp, never the desk's
+        listening level). Written in place on the unit, as any change to the sound playing is."""
+        from lab.tools.levels import volume_of, with_volume
+
+        side = side or self.state.side
+        sound = self.sound(side)
+        if sound is None:
+            return
+        chain, applied = with_volume(sound.chain, change_db)
+        if not applied:
+            self.say("The volume is as far as it goes without changing the tone or passing the unit's ceiling."
+                     if change_db > 0 else "The volume cannot go lower here.")
+            return
+        self._revised(side, sound, chain, f"Volume {volume_of(chain):+.1f} dB")
 
     def _revised(self, side, sound, chain, said):
         """A copy of `sound` with another chain and the same knob positions, put on `side`, and `said`."""

@@ -356,6 +356,7 @@ class Desk:
         pair.columnconfigure((0, 2), weight=1, uniform="pair")
         pair.rowconfigure(0, weight=1)
         self.tiles = {}
+        self.volumes, self.volume_dragging = {}, set()     # by side: the volume row (frame, symbol, track)
         self.scales, self.blocks = {}, {}           # by side: the aim against what was heard; the chain's blocks
         self.blocks_key = {}                        # by side: what the blocks were drawn from
         # Dragging onto a tile: the other tile, a design of the round, a sound from History, an IR or a capture.
@@ -388,9 +389,22 @@ class Desk:
             scales = Scales(inner)
             named(scales, lambda scales=scales: scales.words)
             caption = label(inner, size=9, color=SUBTLE, wrap=320)
+            # The sound's own volume (`Studio.volume`): its level, saved with it, the tone left alone.
+            loudness = tk.Frame(inner, bg=DARK)
+            speaker = label(loudness, GLYPH["heard"], color=SUBTLE)
+            speaker.configure(font=icon_font(11))
+            speaker.pack(side="left", padx=(0, 6))
+            track = KnobTrack(loudness, -1, 0., SIDE[side], length=180, figures=False,
+                              pressed=lambda side=side: self.volume_dragging.add(side),
+                              released=lambda value, side=side: self.set_volume(side, value))
+            track.pack(side="left")
+            named(loudness, lambda side=side: self.volume_words(side))
+            named(track, lambda side=side: self.volume_words(side))
+            self.volumes[side] = (loudness, speaker, track)
             name.pack(side="top", fill="x", pady=(4, 0))
             blocks.pack(side="top", fill="x", pady=(8, 0))
             scales.pack(side="top", fill="x", pady=(10, 2))
+            loudness.pack(side="top", fill="x", pady=(4, 2))
             caption.pack(side="top", fill="x")
             self.scales[side], self.blocks[side] = scales, blocks
             for widget in (tile, inner, badge, name, caption, air, top, scales):
@@ -537,6 +551,46 @@ class Desk:
             self.line.configure(text=f"Something went wrong drawing the desk: {error}. The details are in "
                                      "errors.log in the data folder.", fg=FAULT)
 
+    def set_volume(self, side, value):
+        """The volume track let go: the sound's own level moved to where it stands (12 dB to each end)."""
+        from lab.tools.levels import VOLUME_RANGE, volume_of
+
+        self.volume_dragging.discard(side)
+        sound = self.studio.sound(side)
+        if sound is None:
+            return
+        wanted = value * (VOLUME_RANGE[1] if value > 0 else -VOLUME_RANGE[0])
+        change = round(wanted - volume_of(sound.chain), 1)
+        if abs(change) >= .5:
+            self.studio.volume(change, side)
+        else:
+            self.paint()
+
+    def volume_words(self, side):
+        from lab.tools.levels import volume_of
+
+        sound = self.studio.sound(side)
+        return f"Volume {volume_of(sound.chain):+.1f} dB" if sound else "Volume"
+
+    def show_volume(self, side, sound, bg):
+        """The volume track where the sound's own level stands, in the tile's colour; none for an empty tile."""
+        from lab.tools.levels import VOLUME_RANGE, volume_of
+
+        loudness, speaker, track = self.volumes[side]
+        for widget in (loudness, speaker, track):
+            widget.configure(bg=bg)
+        if sound is None or self.studio.state.blind:
+            loudness.pack_forget()
+            return
+        if not loudness.winfo_manager():
+            loudness.pack(side="top", fill="x", pady=(4, 2), before=self.tiles[side][2])
+        if side not in self.volume_dragging:
+            level = volume_of(sound.chain)
+            value = level / VOLUME_RANGE[1] if level > 0 else level / -VOLUME_RANGE[0]
+            if abs(track.value - value) > .001:
+                track.value = max(-1., min(1., value))
+                track.draw()
+
     def lay_mode(self):
         """Comparing, both tiles side by side with what compares them between; playing, the sound chosen alone,
         across both places, with Undo beside it. The compare symbol is lit while comparing."""
@@ -603,6 +657,7 @@ class Desk:
             for widget in (name, caption, air, marks, badge, air.master, air.master.master, self.blocks[side],
                            *getattr(self.blocks[side], "chevrons", ())):
                 widget.configure(bg=tile["bg"])
+            self.show_volume(side, sound, tile["bg"])
             # The heart and the cross stay while comparing blind (choosing shows the names); a mark already given
             # is not shown then, since it would tell which sound is which. A mark given is drawn filled.
             for chip, word in zip(marks.winfo_children(), ("keeper", "not this")):

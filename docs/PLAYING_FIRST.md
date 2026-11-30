@@ -32,9 +32,14 @@ quickest way there is:
 
 | The sound | What happens | Time |
 |---|---|---|
-| a change to the sound on the unit (a value, a block left out, a substitute, Undo) | the difference is written in place, the guitar still connected where nothing structural changed | a fraction of a second |
-| a sound already in the cache | its slot is recalled | 1–3 s |
-| anything else | built on the build slot and played from there, not stored first | 8–15 s |
+| a change to the sound on the unit (a value, a block left out, a substitute, the volume, Undo) | the difference is written in place, the guitar still connected where nothing structural changed | a fraction of a second |
+| another sound already in the cache (the other side, another design, History) | its slot is recalled | 1–3 s |
+| another sound not in the cache | built on the build slot and played from there, not stored first | 8–15 s |
+
+Switching to another sound is never written in place: the sound being left is stored into a cache slot first if
+it is not there yet (a second or two), so that every sound played this session is a recall away. Only a change
+to the sound playing, or going back from one, is written in place (`present(revision=True)`; the studio knows it
+from the sounds' parentage).
 
 A change is written in place exactly: the app keeps, for every sound it has had on the unit this session, the
 preset as the unit held it with every value stated, so going back (Undo, or the sound before) writes those
@@ -53,6 +58,16 @@ check of turned knobs, the line, storing into the cache, all wait until the stri
 `LIVE_IDLE_SECONDS` (45 s), or until nothing has been played for a while with the guitar paused. Asked for (the
 Measure symbol, Listen now on the line), they happen at once. A note played during any of them ends it and the
 guitar is heard again.
+
+## Volume (2026-12-01)
+
+The player asked for a volume that is the right combination of parameters, not a master volume. Each tile has
+one: a speaker and a track, the sound's own level from −24 to +12 dB, saved with it (`Studio.volume`,
+`levels.with_volume`). It moves the faders of the rows that leave the preset together, so a parallel blend stays
+as it is, up to the unit's ceiling; louder than that it continues on a clean Gain block at the end of each of
+those rows. Quieter takes back such a trim first. It never touches the amp's master or drive (they change the
+tone), and it is not the desk's listening level (the Levels tool), which is how loud the desk plays everything.
+A turn is a change to the sound playing, so it is written in place.
 
 ## What follows from the same complaints (not all built yet)
 

@@ -277,6 +277,55 @@ def with_output_trim(chain, requested):
     return chain, applied
 
 
+VOLUME_RANGE = (-24., 12.)      # the volume of a sound, against its rows at 0 dB and no trim
+
+
+def volume_of(chain):
+    """A sound's own volume, in dB: the loudest output row's fader, plus the clean Gain block at its end."""
+    from lab.sound.chain import in_scene
+
+    found = []
+    for r in output_rows(chain):
+        row = chain.rows[r]
+        fader = leveling.db_of(in_scene(dict(row.output).get(catalog.LANE_VOLUME, leveling.norm_of(0.)), 0))
+        column, last = row.blocks[-1] if row.blocks else (-1, None)
+        trim = 0.
+        if last is not None and last.model == catalog.GAIN_BLOCK and not last.bypass and column >= (
+                row.split[1] if row.split else -1):
+            trim = last.display(0) or 0.
+        found.append(fader + trim)
+    return round(max(found, default=0.), 1)
+
+
+def with_volume(chain, change_db):
+    """The sound `change_db` louder or quieter, the way that leaves its tone alone: the faders of the rows that
+    leave the preset, moved together (a parallel blend stays as it is), up to the unit's ceiling; louder than
+    that, a clean Gain block at the end of each of those rows, again no further than the ceiling. Never the
+    amp's master or drive, which change the tone, and never the desk's listening level, which is not the
+    sound's. Quieter takes back a trim the sound has before it lowers the faders. Returns (chain, applied dB)."""
+    from lab.sound.chain import in_scene
+
+    applied = 0.
+    faders = [leveling.db_of(in_scene(dict(chain.rows[r].output).get(catalog.LANE_VOLUME, leveling.norm_of(0.)), 0))
+              for r in output_rows(chain)]
+    boosted = volume_of(chain) - max(faders, default=0.)
+    if change_db < 0 and boosted > 0:
+        chain, applied = _trim(chain, max(change_db, -boosted))
+    chain, moved = with_output_trim(chain, change_db - applied)
+    applied += moved
+    if change_db > 0 and change_db - applied >= .2:
+        chain, more = _trim(chain, change_db - applied)
+        applied += more
+    return chain, round(applied, 1)
+
+
+def _trim(chain, change_db):
+    try:
+        return with_trim(chain, change_db)
+    except ValueError:              # no free place at a row's end: the faders are all there is
+        return chain, 0.
+
+
 def fit_music(engine, chain, knobs, dry, scene, target, *, stop=None):
     """An independently verified clean trim for the scene being played, plus the measured result."""
     from lab.tools.common import render, with_knobs

@@ -163,17 +163,18 @@ class Engine:
 
     # ---- one sound, to play (docs/PLAYING_FIRST.md) ----
 
-    def present(self, side, chain, *, stop=None):
+    def present(self, side, chain, *, revision=False, stop=None):
         """Put the sound on one side on the unit to be played, the quickest way there is, and keep playing what
         was playing. Returns how: "same", "in place", "recall" or "build".
 
-        - In place: the difference from the sound on the unit is written into the slot the unit is on (one of the
-          app's), with the guitar left connected on every row whose blocks stay. Taken when the unit holds a sound
-          of this session's and the new one was on the unit before (its every value is known: `snapshots`), or
-          states every value the one on the unit states; and the change is small or the sound is not cached.
-        - Recall: the sound's cache slot.
-        - Build: on the build slot, played from there; stored into the cache later, while the guitar is idle
-          (`keep`)."""
+        - In place, only for a `revision` (a change to the sound on the unit, or going back from one): the
+          difference is written into the slot the unit is on (one of the app's), with the guitar left connected
+          on every row whose blocks stay. Taken when the new sound was on the unit before (its every value is
+          known: `snapshots`) or states every value the one on the unit states, and the change is small or the
+          sound is not cached.
+        - Otherwise another sound: the one on the unit is stored into the cache first if it is not there yet
+          (`keep`), so that coming back to it is a recall; then the new one's cache slot is recalled, or it is
+          built on the build slot and played from there."""
         if chain != self.sides[side]:
             self.wanted[side] = None
         self.sides[side] = chain
@@ -185,7 +186,7 @@ class Engine:
         if here is not None and here == chain:
             how = "same"
             held = self.unit.read()
-        elif here is not None and (known is not None or _covers(here, chain)) and (
+        elif revision and here is not None and (known is not None or _covers(here, chain)) and (
                 not cached or _rebuilt(here, chain) < SMALL_CHANGE):
             how = "in place"
             held = self.unit.read()
@@ -201,6 +202,8 @@ class Engine:
                                               for want, now in zip(base.rows, held.rows)))
             held = self.unit.apply(target, current=held, stop=stop, preserve_scene=True)
         else:
+            if here is not None:
+                self._store_present()           # leaving it: coming back is then a recall
             if cached:
                 slot, held = self.rig.ready(chain, stop=stop)
                 how = "recall"
@@ -230,10 +233,24 @@ class Engine:
         """Store the sound on the unit into a cache slot, when it was built or changed in place and is not cached:
         coming back to it is then a recall. Done while the guitar is idle (it takes the guitar off for a moment);
         never while the phrase plays. Returns whether it stored."""
-        chain = self.present_chain
-        if not self._presenting() or self.mode in PHRASE_MODES or self.slots.cached(chain.digest()) is not None:
+        if not self._presenting() or self.mode in PHRASE_MODES:
             return False
-        digest, side, mode = chain.digest(), self.on_unit, self.mode
+        mode, side = self.mode, self.on_unit
+        if not self._store_present():
+            return False
+        if mode is not None:
+            self._play(side, mode, None)
+            if self.wanted[side] is not None and self.wanted[side][0]:
+                self.turn(side, *self.wanted[side])
+        return True
+
+    def _store_present(self):
+        """Store the sound on the unit into a cache slot when it is not cached, its inputs disconnected. The unit is
+        left on that slot, silent. Returns whether it stored."""
+        chain = self.present_chain
+        if self.slots.cached(chain.digest()) is not None:
+            return False
+        digest, side = chain.digest(), self.on_unit
         held = self.unit.read()
         base = self.bases[side]
         silent = replace(base, rows=tuple(replace(row, inlet=0, outlet=now.outlet)
@@ -248,10 +265,6 @@ class Engine:
             self.slots.remember(digest, target)
         self.shown = ("single", target, stored)
         self.knobs[side] = {}
-        if mode is not None:
-            self._play(side, mode, None)
-            if self.wanted[side] is not None and self.wanted[side][0]:
-                self.turn(side, *self.wanted[side])
         return True
 
     def _own_db(self, side, row):

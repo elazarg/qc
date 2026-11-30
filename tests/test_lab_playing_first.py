@@ -37,7 +37,7 @@ class PresentTest(EngineCase):
         self.engine.play("b", "guitar")
         self.device.log.clear()
         louder = chain(PLEXI, V30, **{str(PLEXI): {"GAIN": 8, "TREBLE": 6}})
-        self.assertEqual(self.engine.present("b", louder), "in place")
+        self.assertEqual(self.engine.present("b", louder, revision=True), "in place")
         self.assertNotIn("recall", self.writes())
         self.assertNotIn(("route", (0, 0, 0)), [(call, args[:3]) for call, args in self.device.log
                                                 if call == "route"])   # the row was never disconnected
@@ -50,9 +50,9 @@ class PresentTest(EngineCase):
         self.engine.present("b", first)
         treble = catalog.model(PLEXI).index("TREBLE")
         was = self.unit.read().block(0, 0).display(treble)
-        self.engine.present("b", chain(PLEXI, V30, **{str(PLEXI): {"GAIN": 5, "TREBLE": was + 3}}))
+        self.engine.present("b", chain(PLEXI, V30, **{str(PLEXI): {"GAIN": 5, "TREBLE": was + 3}}), revision=True)
         self.assertFalse(_covers(chain(PLEXI, V30, **{str(PLEXI): {"GAIN": 5, "TREBLE": 1}}), first))
-        self.assertEqual(self.engine.present("b", first), "in place")        # Undo, as it were
+        self.assertEqual(self.engine.present("b", first, revision=True), "in place")    # Undo, as it were
         self.assertAlmostEqual(self.unit.read().block(0, 0).display(treble), was, places=2)
 
     def test_a_sound_built_is_stored_into_the_cache_later_and_coming_back_to_it_is_a_recall(self):
@@ -64,6 +64,18 @@ class PresentTest(EngineCase):
         self.engine.present("a", other)                     # a sound of its own: built
         self.assertEqual(self.engine.present("b", first), "recall")
 
+    def test_switching_to_another_sound_stores_the_one_left_and_switching_back_is_a_recall(self):
+        first, other = chain(PLEXI, V30), chain(HIWATT, GREENBACK)
+        self.engine.present("b", first)
+        self.engine.play("b", "guitar")
+        self.device.log.clear()
+        self.assertEqual(self.engine.present("a", other), "build")       # never written over the first in place
+        self.assertIsNotNone(self.slots.cached(first.digest()))          # the one left was stored on the way
+        self.assertEqual(self.engine.present("b", first), "recall")
+        self.assertEqual(self.engine.present("a", other), "recall")
+        self.assertEqual(self.engine.mode, "guitar")                     # and the guitar goes on through each
+        self.assertNotEqual(self.unit.read().rows[0].inlet, 0)
+
     def test_the_phrase_playing_is_never_interrupted_to_store(self):
         self.engine.present("b", chain(PLEXI, V30))
         self.engine.play("b", "phrase", phrase())
@@ -71,6 +83,25 @@ class PresentTest(EngineCase):
             self.assertFalse(self.engine.keep())
         finally:
             self.engine.quiet()
+
+
+class VolumeTest(unittest.TestCase):
+    def test_volume_moves_the_output_faders_then_a_clean_trim_and_never_the_amp(self):
+        from lab.qc.unit import CEILING_DB
+        from lab.tools.levels import volume_of, with_volume
+
+        sound = chain(PLEXI, V30, **{str(PLEXI): {"GAIN": 6, "TREBLE": 4}})
+        louder, applied = with_volume(sound, 4.)
+        self.assertEqual((applied, volume_of(louder)), (4., 4.))
+        self.assertEqual(louder.block(0, 0), sound.block(0, 0))             # the amp as it was
+        self.assertEqual(len(louder.blocks), 2)                             # the fader, no trim yet
+        loudest, applied = with_volume(louder, 6.)
+        self.assertEqual(applied, 6.)
+        self.assertEqual(loudest.blocks[-1][2].model, catalog.GAIN_BLOCK)   # past the ceiling: a trim at the end
+        self.assertLessEqual(volume_of(loudest) - loudest.blocks[-1][2].display(0), CEILING_DB)
+        back, applied = with_volume(loudest, -3.)
+        self.assertEqual(applied, -3.)
+        self.assertAlmostEqual(back.blocks[-1][2].display(0), loudest.blocks[-1][2].display(0) - 3, places=1)
 
 
 class PlayModeTest(StudioCase):
@@ -102,6 +133,38 @@ class PlayModeTest(StudioCase):
         self.assertIn("present", asked)
         self.assertNotIn("quiet", asked)
         self.assertNotEqual(self.studio.sound("b").id, sound.id)
+
+    def test_choosing_the_other_side_is_another_sound_and_a_change_or_undo_is_a_revision(self):
+        self.put_two()
+        asked, call = [], self.host.call
+
+        def noting(name, *args, **options):
+            if name == "present":
+                asked.append((args[0], options.get("revision")))
+            return call(name, *args, **options)
+
+        self.host.call = noting
+        self.studio.select("a")
+        self.settle()
+        self.studio.set_block(0, 0, {"GAIN": 7}, "hotter")
+        self.settle()
+        self.studio.undo()
+        self.settle()
+        self.studio.select("b")
+        self.settle()
+        self.assertEqual(asked, [("a", False), ("a", True), ("a", True), ("b", False)])
+
+    def test_the_volume_is_a_change_written_in_place_and_heard_louder(self):
+        self.put_two()
+        self.studio.play("guitar")
+        self.settle()
+        before = self.studio.sound("b")
+        self.studio.volume(3.)
+        self.settle()
+        after = self.studio.sound("b")
+        self.assertEqual(after.parent, before.id)
+        self.assertEqual(self.studio.state.mode, "guitar")
+        self.assertIn("Volume +3.0 dB", self.studio.state.status)
 
     def test_with_the_guitar_live_a_turn_is_not_checked_by_listening_until_a_long_quiet(self):
         self.put_two()
