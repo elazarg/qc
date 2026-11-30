@@ -116,6 +116,35 @@ out by quality, they let the player say what they taste by pointing.
 A sommelier's notes describe what is perceived. The kitchen's notes come from measurements, named for what
 they measure, with any inference marked as one ("harmonics 9 dB when played firmly; suggests crunch").
 
+### 13. The line: watching the sound cook
+
+A chef stands in the kitchen while the food moves through it: prepped, seared, rested, plated, carried to the
+pass. At each station the chef can look at it, taste it, and stop the line. Food is slow enough to watch;
+sound goes through the chain in a millisecond. In slow motion, the chain *is* a line: the note comes in raw from
+the guitar, and leaves each station changed.
+
+This is not only a picture. The app listens to any chain silently, from the computer through the unit and back
+(`lab.hearing.listen`), and keeps what comes back. A chain cut after a station is the dish as it leaves that
+station, so walking the line is one listening per station: the note, its harmonics and its tail as they are
+after the drive, after the amp, after the cab, after the reverb. What a station did is the difference between
+what came in and what went out, measured.
+
+It gives the player what the finished dish cannot:
+
+- **Where a taste comes from.** Sent back as fizzy, the line shows the station where fizz enters (the drive's
+  harmonics) and the one that should have strained it and did not (the cab's low-pass): the place to fix, not
+  only the knob that hides it.
+- **Tasting at a station.** The dish as it leaves the amp, before the cab, is harsh, as unseasoned stock is
+  flat; tasting it there teaches what the cab does.
+- **Slow motion.** The first bite stretched across the screen: how the drive squares the pick's edge, how the
+  compressor rounds it, how the reverb spreads what is left.
+
+The two time axes meet here: the palate is the note's own time (first bite to finish), the line is its
+journey through the kitchen. The chef watches one note's palate change from station to station.
+
+The cost is time: one listening per station, about half a minute each on the unit. So the line is walked on
+request, kept by the chain's digest up to each station, and walked again only for the stations after a change.
+
 ## Where it breaks, usefully
 
 - **Nothing is burnt.** Cooking cannot be undone; sound can, at no cost. The kitchen should invite trying.
@@ -128,6 +157,9 @@ they measure, with any inference marked as one ("harmonics 9 dB when played firm
 
 ## What the kitchen becomes
 
+0. **The line**, as the kitchen's centre: the chain as stations in order, the produce coming in at one end and
+   the dish leaving at the pass; one note followed through it in slow motion, from what was measured at each
+   station; any station stopped at and tasted. *Built on silent listening of the chain cut after each station.*
 1. **The palate**, in place of the block-category courses: the dish as a shape in time (first bite, middle,
    finish) with its measured notes under each part, and the Shape knobs that act there; beside it the balance
    of the basic qualities, as one profile against the aim. *Built on measurements the app already makes.*
