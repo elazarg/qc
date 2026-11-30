@@ -60,6 +60,10 @@ KEYS = {
     "kitchen/screen.py": [("<Return>", 1, "Return in the line the kitchen's sous-chef is asked in sends the "
                                           "request, as Return in the desk's Ask line does")],
     "tools/common.py": [("<Return>", 1, "Return in the line a file's path is typed into checks and takes that path")],
+    "desk/setlist_view.py": [("<Return>", 2, "Return in the line a song is typed into adds it; Return in the set's "
+                                             "name keeps the name typed"),
+                             ("<KeyRelease>", 1, "the words in the empty line a song is added in go as it is typed "
+                                                 "in, as in the kitchen's asking line")],
     "tools/search.py": [("<Return>", 1, "Return in the line the words are typed into finds by them")],
     "tools/workbench.py": [("<Return>", 1, "Return in the line a request or values are typed into renders them")],
 }

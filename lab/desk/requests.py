@@ -134,11 +134,14 @@ class Requests:
 
         return studio.thinking.submit(work)
 
-    def new_round(self, text, *, earlier=None, by="player", after=None, saying=None):
+    def new_round(self, text, *, earlier=None, by="player", after=None, saying=None, then=None, missed=None,
+                  quiet=False):
         """Three designs for `text`. `after` is the round these follow, whose designs and what was heard of them
-        (`earlier`) inform these. `saying` is the working line, when it is not the usual one."""
+        (`earlier`) inform these. `saying` is the working line, when it is not the usual one. `then(round)` follows
+        a round kept, and `missed(error)` a request that failed. The app's own rounds, and the player's asked for
+        `quiet` (a song added to a set), are kept without being put on show."""
         studio = self.studio
-        quietly = by == "app"
+        quietly = by == "app" or quiet
         stop = self.signal(quietly)
         if not quietly:
             studio.toward[stop] = "b"
@@ -176,6 +179,8 @@ class Requests:
             studio.rounds.save(record)
             if after:
                 studio.rounds.follow(after, record["id"])
+            if then is not None:
+                then(record)
             if quietly:
                 studio._set()                   # the chip says so: "› next three", lit
                 return
@@ -194,6 +199,8 @@ class Requests:
 
         def failed(error):
             over()
+            if missed is not None:
+                missed(error)
             if not stop.is_set() and not quietly:
                 self.failed(stop, error)
 

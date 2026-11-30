@@ -42,6 +42,7 @@ from lab.desk.knob_track import KnobTrack
 from lab.desk.phrase_strip import PhraseStrip
 from lab.desk.scales import Scales
 from lab.desk.search import DeskSearch, search_line
+from lab.desk.setlist_view import SetlistView
 from lab.tools.common import flow
 from lab.desk.difference import against, aim_against
 from lab.desk.studio import COPY_REQUEST
@@ -304,7 +305,18 @@ class Desk:
         for part in (self.compare_symbol, letters, *self.compare_letters):
             part.bind("<ButtonRelease-1>", lambda _: self.studio.compare())
             named(part, lambda: "Play one sound" if self.studio.state.compare else "Compare A and B")
-        self.mode_laid = None           # whether the tiles were last laid out for comparing
+        # The setlist symbol: the set open in A's place, beside the sound chosen. Lit while it is open.
+        self.setlist_symbol = tk.Frame(top, bg=PAPER, width=40, height=34, cursor="hand2", highlightthickness=1,
+                                       highlightbackground=RULE)
+        self.setlist_symbol.pack_propagate(False)
+        self.setlist_symbol.pack(side="left", padx=(0, 8))
+        self.setlist_glyph = tk.Label(self.setlist_symbol, text=GLYPH["setlist"], font=icon_font(15), bg=PAPER,
+                                      fg=SOFT, cursor="hand2")
+        self.setlist_glyph.pack(expand=True)
+        for part in (self.setlist_symbol, self.setlist_glyph):
+            part.bind("<ButtonRelease-1>", lambda _: self.studio.setlist())
+            named(part, lambda: "Close the set" if self.studio.state.setlist else "Setlists")
+        self.mode_laid = None           # how the tiles were last laid out: comparing, the set, or one sound
         self.chooser = InstrumentChooser(top, instruments=self.studio.store.instruments,
                                          current=lambda: self.studio.state.instrument, choose=self.choose_instrument)
         self.chooser.pack(side="left")
@@ -419,6 +431,7 @@ class Desk:
                 blocks.winfo_children() and flow(blocks, blocks.winfo_children(), width=max(160, event.width - 40))))
             self.tiles[side] = (tile, name, caption, air, marks, badge)
         self.drags.targets.update({side: self.tiles[side][0] for side in ("a", "b")})
+        self.setlist_view = SetlistView(self, pair)     # in A's place while the set is open
         # Between the tiles: B onto A, comparing blind, and undo, as symbols that say their names on hover.
         between = self.between = tk.Frame(pair, bg=PAPER, width=40)
         between.grid(row=0, column=1, sticky="ns", padx=4)
@@ -592,29 +605,41 @@ class Desk:
                 track.draw()
 
     def lay_mode(self):
-        """Comparing, both tiles side by side with what compares them between; playing, the sound chosen alone,
-        across both places, with Undo beside it. The compare symbol is lit while comparing."""
+        """Comparing, both tiles side by side with what compares them between; with the set open, the set in A's
+        place and the sound chosen beside it; playing, the sound chosen alone, across both places. Undo is beside
+        the sound in every one. The compare and setlist symbols are lit while theirs is on."""
         state = self.studio.state
         side = state.side if self.studio.sound(state.side) is not None or not self.studio.sound(
             "b" if state.side == "a" else "a") else ("b" if state.side == "a" else "a")
-        laid = (state.compare, None if state.compare else side)
+        mode = "compare" if state.compare else "setlist" if state.setlist else "play"
+        laid = (mode, None if mode == "compare" else side)
         if laid == self.mode_laid:
             return
         self.mode_laid = laid
-        compare = state.compare
-        self.compare_symbol.configure(bg=TILE if compare else PAPER, highlightbackground=ACCENT if compare else RULE)
-        for part in (self.compare_letters[0].master, *self.compare_letters):
-            part.configure(bg=TILE if compare else PAPER)
-        self.pair.columnconfigure(2, weight=1 if compare else 0, uniform="pair" if compare else "")
+        compare = mode == "compare"
+        for symbol, parts, lit in ((self.compare_symbol, (self.compare_letters[0].master, *self.compare_letters),
+                                    compare),
+                                   (self.setlist_symbol, (self.setlist_glyph,), mode == "setlist")):
+            symbol.configure(bg=TILE if lit else PAPER, highlightbackground=ACCENT if lit else RULE)
+            for part in parts:
+                part.configure(bg=TILE if lit else PAPER)
+            if symbol is self.setlist_symbol:
+                self.setlist_glyph.configure(fg=ACCENT if lit else SOFT)
+        two = mode != "play"
+        self.pair.columnconfigure(2, weight=1 if two else 0, uniform="pair" if two else "")
+        if mode == "setlist":
+            self.setlist_view.frame.grid(row=0, column=0, sticky="nsew")
+        else:
+            self.setlist_view.frame.grid_remove()
         for found, column in (("a", 0), ("b", 2)):
             tile = self.tiles[found][0]
             if compare:
                 tile.grid(row=0, column=column, sticky="nsew")
             elif found == side:
-                tile.grid(row=0, column=0, sticky="nsew")
+                tile.grid(row=0, column=2 if mode == "setlist" else 0, sticky="nsew")
             else:
                 tile.grid_remove()
-        self.between.grid(row=0, column=1 if compare else 2, sticky="ns", padx=4)
+        self.between.grid(row=0, column=1 if two else 2, sticky="ns", padx=4)
         symbols = (self.copy_link, self.blind_link, self.undo_link, self.difference_link)
         for symbol in symbols:
             symbol.pack_forget()
@@ -642,6 +667,8 @@ class Desk:
         else:
             self.cancel_link.pack_forget()
         self.lay_mode()
+        if state.setlist:
+            self.setlist_view.draw()
         for side in ("a", "b"):
             tile, name, caption, air, marks, badge = self.tiles[side]
             sound = sounds[side]

@@ -80,7 +80,7 @@ fed with files that hold the player's presets (keep them in the data folder or `
   stretch of dry guitar that plays through A and B); *take* (one recording of the guitar, which a phrase is
   cut from); *setting* (a position of the guitar's pickup selector, and nothing else: a model's settings are
   *named settings*); *listen* (the app measuring a sound silently, and nothing else: how loud the player hears
-  it is the *volume*); *reference* (a preset kept for Tone search). Check new text against this list.
+  it is the *volume*); *reference* (a preset kept for Tone search); *set* (a setlist: songs in the order they are played, each with the sound chosen for it, saved to the unit in that order). Check new text against this list.
   The kitchen (`lab/kitchen`) has a language of its own, listed in `lab/kitchen/larder.py` (*dish*, *ingredient*, *the line*, *station*, *course*, *preparation*, *substitute*, *taste*, *recipe*, *your recipes*, *ideas*, *too …*, *sous-chef*); the player is the chef and the app the sous-chef, never the other way round, used only on its screen; what it shares with the desk (A and B, the phrase, the status line) keeps the desk's words.
 - **The instrument is global.** It is chosen in the top row and everything follows it at once; nothing keeps
   an instrument of its own.

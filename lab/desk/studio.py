@@ -59,6 +59,7 @@ from lab.desk.guitar import Guitar
 from lab.desk.listening import Listening
 from lab.desk.marks import Marks
 from lab.desk.requests import Requests, Rounds, reads_as_change, song_name
+from lab.desk.setlists import Setlists
 
 GETTING_READY = "Getting ready. It plays as soon as it is."
 COPY_REQUEST = "a copy to compare against"     # what a copy of B on A is, in its origin
@@ -94,12 +95,13 @@ class State:
     blind: bool = False               # names hidden while comparing; A and B may have been swapped
     scene: int = 0                    # the scene heard, 0 to 7
     compare: bool = False             # comparing A and B side by side; otherwise playing the sound chosen
+    setlist: bool = False             # the set open beside the sound chosen (`Setlists`); never with compare
 
 
 SESSION = "session.json"
 SET_ASIDE = "session.set-aside.json"
 # What is on show, kept so that the next start puts it back: never playing, never blind.
-KEPT = ("a", "b", "side", "round", "scene", "song", "instrument", "compare")
+KEPT = ("a", "b", "side", "round", "scene", "song", "instrument", "compare", "setlist")
 
 
 class Studio:
@@ -130,6 +132,7 @@ class Studio:
         self.asking = Requests(self)      # the requests with the assistant
         self.guitar = Guitar(self)        # the takes, and what the instrument puts out
         self.marks = Marks(self)          # the player's marks, choices and songs
+        self.sets = Setlists(self)        # setlists: songs in order, each with its sound
         self.remark = None                # the last remark that moved knobs: {"text", "sound", "turn", "before", "after"}
         # The unit.
         self.opened = False               # the engine has noted the player's preset: the unit may be borrowed
@@ -345,8 +348,11 @@ class Studio:
             changes = {}
             if record.get("side") in ("a", "b"):
                 changes["side"] = record["side"]
-            if isinstance(record.get("compare"), bool):
-                changes["compare"] = record["compare"]
+            for key in ("compare", "setlist"):
+                if isinstance(record.get(key), bool):
+                    changes[key] = record[key]
+            if changes.get("compare") and changes.get("setlist"):
+                changes["setlist"] = False
             if isinstance(record.get("scene"), int) and 0 <= record["scene"] <= 7:
                 changes["scene"] = record["scene"]
             for key in ("song", "instrument"):
@@ -769,8 +775,21 @@ class Studio:
         if on == self.state.compare:
             return
         self._used("compare", "on" if on else "off")
-        self._set(compare=on, blind=False if not on else self.state.blind)
+        self._set(compare=on, setlist=False if on else self.state.setlist,
+                  blind=False if not on else self.state.blind)
         self._show()
+
+    def setlist(self, on=None):
+        """Open the set beside the sound chosen, or close it. The unit plays as it does for one sound; comparing
+        ends."""
+        on = not self.state.setlist if on is None else on
+        if on == self.state.setlist:
+            return
+        self._used("setlist", "on" if on else "off")
+        was_comparing = self.state.compare
+        self._set(setlist=on, compare=False, blind=False)
+        if was_comparing:
+            self._show()
 
     def play(self, mode, side=None, by_itself=False):
         """Play the guitar ("guitar") or the phrase ("phrase") through the sound on a side. `by_itself` when the
@@ -1448,9 +1467,10 @@ class Studio:
 
         self.later(self.host.call("read", slot), read, doing="read")
 
-    def save(self, name=None, sound_id=None, knob_values=None):
+    def save(self, name=None, sound_id=None, knob_values=None, then=None, missed=None):
         """Save a sound to the unit. `sound_id` and `knob_values` are the sound and knobs the name was confirmed
-        for; by default the sound on the selected side as it is now."""
+        for; by default the sound on the selected side as it is now. `then()` follows the save and `missed(error)` a
+        save that failed (a set saved song by song)."""
         sound = self.store.sound(sound_id) if sound_id else self.sound(self.state.side)
         if sound is None:
             self.say("Nothing is on the selected side to save.")
@@ -1469,9 +1489,17 @@ class Studio:
             self.marks.into_song(fresh)
             self.marks.learn()
             self._set(shown=None, status=f"Saved · Tone Lab {slot['position'] + 1} · {name}{level_note}")
-            self._show()
+            if then is not None:
+                then()
+            if "save" not in self.doing:        # the last of a set, or a save of its own: the sound back on show
+                self._show()
 
-        self.later(self.host.call("save", chain, name, knob_values or None), saved, doing="save")
+        def failed(error):
+            self._failed(error)
+            if missed is not None:
+                missed(error)
+
+        self.later(self.host.call("save", chain, name, knob_values or None), saved, failed, doing="save")
 
     def _saved_level(self, sound, knob_values):
         from lab.tools.levels import fitted_chain, saved_settings

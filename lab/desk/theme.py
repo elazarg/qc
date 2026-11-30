@@ -49,6 +49,8 @@ GLYPH = {
     "guitar": "",                       # a microphone: what comes in from the guitar
     "difference": "",                   # two squares over each other: B laid over A
     "kitchen": "",                      # a pot on the boil: the kitchen (`lab.kitchen`)
+    "setlist": "",                     # a list: the set, songs in order (`lab.desk.setlists`)
+    "use": "",                         # a check mark: this sound for this song
 }
 
 

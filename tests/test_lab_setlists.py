@@ -1,0 +1,128 @@
+"""Setlists: songs in the order they are played, each with the sound chosen for it. A song added has its ideas
+asked for in the background, one song at a time, without taking over the tile; picking a song puts its sound on
+the tile; the set is saved to the unit in its order, numbered; and the set is a mode of the desk, in A's place."""
+
+import sys as _sys, pathlib as _pathlib; _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import isolated  # noqa: E402,F401  (a data folder of its own; no way to the real unit, driver or Codex)
+import hidden_tk  # noqa: E402,F401  (keeps every window off the screen)
+import json
+import unittest
+
+from lab.desk.setlists import FILE, Setlists
+from lab.sound.sounds import Sound
+
+from gallery import a_round
+from support import DEFAULT_SIZE, HIWATT, PLEXI, SMALLEST_SIZE, V30, DeskCase, StudioCase, chain, inside
+
+
+class SetlistTest(StudioCase):
+    def answering(self):
+        self.studio.assistant.run = lambda *args, **options: a_round()
+
+    def test_songs_added_have_their_ideas_asked_for_one_at_a_time_without_taking_the_tile(self):
+        self.put_two()
+        b = self.studio.state.b
+        asked = []
+        self.studio.assistant.run = lambda prompt, *args, **options: (asked.append(prompt), a_round())[1]
+        sets = self.studio.sets
+        sets.add("Comfortably Numb")
+        sets.add("Back in Black")
+        self.assertEqual(sets.asking, "Comfortably Numb")              # one at a time
+        self.assertEqual(sets.queue, ["Back in Black"])
+        self.settle()
+        items = sets.current()["items"]
+        self.assertTrue(all(item["round"] for item in items))
+        self.assertEqual([sets.status(item) for item in items], ["ideas", "ideas"])
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(self.studio.state.b, b)                       # nothing taken over
+
+    def test_a_song_picked_shows_its_ideas_and_the_sound_chosen_is_kept_for_it(self):
+        self.answering()
+        sets = self.studio.sets
+        sets.add("Comfortably Numb")
+        self.settle()
+        sets.pick(0)
+        self.settle()
+        found = self.studio.round()
+        self.assertEqual(found["id"], sets.current()["items"][0]["round"])
+        self.studio.step(1)
+        self.settle()
+        sets.use()
+        chosen = self.studio.state.b
+        self.assertEqual(sets.status(sets.current()["items"][0]), "chosen")
+        self.studio.put("b", Sound("Something else", chain(HIWATT, V30), {"kind": "designed"}))
+        self.settle()
+        sets.pick(0)
+        self.settle()
+        self.assertEqual(self.studio.state.b, chosen)                  # the song's own sound comes back
+
+    def test_a_set_is_kept_reordered_renamed_and_read_again_at_the_next_start(self):
+        self.answering()
+        sets = self.studio.sets
+        for song in ("One", "Two", "Three"):
+            sets.add(song)
+        self.settle()
+        sets.move(2, 0)
+        sets.remove(1)
+        self.assertTrue(sets.rename("Friday"))
+        sets.new_set()
+        sets.open_set("Friday")
+        again = Setlists(self.studio)
+        self.assertEqual([item["request"] for item in again.current()["items"]], ["Three", "Two"])
+        self.assertEqual(again.names(), ["Friday", "Set 1"])
+
+    def test_a_file_that_cannot_be_read_is_set_aside_not_written_over(self):
+        (self.folder / FILE).write_text("{not json", encoding="utf-8")
+        sets = Setlists(self.studio)
+        self.assertTrue((self.folder / (FILE + ".bad")).exists())
+        self.assertEqual(sets.current()["items"], [])
+
+    def test_the_set_is_saved_to_the_unit_in_its_order_numbered(self):
+        sets = self.studio.sets
+        for name, models in (("First song", (PLEXI, V30)), ("Second song", (HIWATT, V30))):
+            sound = Sound(name, chain(*models), {"kind": "designed"})
+            self.studio.store.save(sound)
+            sets.current()["items"].append({"request": name, "round": None, "sound": sound.id})
+        sets.current()["items"].append({"request": "Not ready", "round": None, "sound": None})
+        sets.save_set()
+        self.settle(60)
+        saved = [self.studio.store.sound(item["sound"]).saved for item in sets.current()["items"][:2]]
+        self.assertEqual([found["name"] for found in saved], ["01 First song", "02 Second song"])
+        self.assertLess(saved[0]["slot"]["position"], saved[1]["slot"]["position"])
+        self.assertIn("1 without a sound yet", self.studio.state.status)
+        self.assertEqual([sets.status(item) for item in sets.current()["items"]], ["saved", "saved", "waiting"])
+
+
+class SetlistDeskTest(DeskCase):
+    def test_the_set_takes_as_place_beside_the_sound_and_its_songs_are_picked_there(self):
+        self.studio.assistant.run = lambda *args, **options: a_round()
+        self.put("b", Sound("Trying", chain(PLEXI, V30), {"kind": "designed"}))
+        desk = self.desk
+        desk.setlist_glyph.event_generate("<ButtonRelease-1>")
+        self.pump()
+        self.assertTrue(self.studio.state.setlist)
+        view = desk.setlist_view
+        view.add_line.insert(0, "Comfortably Numb")
+        view.added()
+        self.pump()
+        for size in (DEFAULT_SIZE, SMALLEST_SIZE):
+            self.resize(size)
+            for part in (view.frame, desk.tiles["b"][0], view.add_line, view.save):
+                self.assertTrue(part.winfo_ismapped() and inside(part, self.root), (size, part))
+            self.assertFalse(desk.tiles["a"][0].winfo_ismapped(), size)
+            self.assertLess(view.frame.winfo_rootx(), desk.tiles["b"][0].winfo_rootx(), size)
+        self.assertEqual(len(view.rows), 1)
+        self.assertEqual(str(view.save.cget("state")), "disabled")          # nothing chosen yet
+        self.studio.sets.pick(0)
+        self.pump()
+        self.studio.sets.use()
+        self.pump()
+        self.assertEqual(str(view.save.cget("state")), "normal")
+        desk.compare_symbol.event_generate("<ButtonRelease-1>")          # comparing closes the set
+        self.pump()
+        self.assertFalse(self.studio.state.setlist or view.frame.winfo_ismapped())
+        self.assertTrue(json.loads((self.home / FILE).read_text(encoding="utf-8"))["sets"][0]["items"])
+
+
+if __name__ == "__main__":
+    unittest.main()

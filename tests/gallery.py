@@ -202,7 +202,33 @@ class Gallery:
         desk.leave_learning()
         self.pump()
         self.kitchen()
+        self.setlist()
         desk.close()
+
+    def setlist(self):
+        studio, sets = self.studio, self.studio.sets
+        studio.assistant.run = lambda *args, **options: a_round()
+        if self.desk.panel:
+            self.desk.toggle(self.desk.panel)           # the set as it is worked on: no panel beside it
+
+        def open_set():
+            studio.setlist(True)
+            sets.rename("Friday at the pub")
+            for song in ("Comfortably Numb", "Back in Black", "Little Wing", "Sultans of Swing"):
+                sets.add(song)
+
+        self.shoot("setlist", open_set)
+
+        def chosen():
+            sets.pick(1)
+            self.pump()
+            sets.use()
+            sets.pick(2)
+
+        self.shoot("setlist-chosen", chosen)
+        studio.setlist(False)
+        studio.assistant.run = self.script
+        self.pump()
 
     def kitchen(self):
         desk, studio = self.desk, self.studio

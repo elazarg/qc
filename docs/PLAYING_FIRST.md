@@ -86,7 +86,27 @@ A turn is a change to the sound playing, so it is written in place.
 - **Setlists.** A setlist is a list of songs, each a preset with its scenes (verse, chorus, solo), saved into a
   setlist on the unit in order. Preparing one is batch work the app can do while the player is away: designs
   for every song, levels matched across the set, each saved, with a checklist of what is done and what waits for
-  his ear. Switching songs while practising the set is a recall from the cache. *A mode of its own, to design
-  next.*
+  his ear. Switching songs while practising the set is a recall from the cache. *Built, first part (below).*
+
+## Setlists (2026-12-01, first part)
+
+A mode of its own, behind the list symbol in the top row (`lab/desk/setlists.py`, `setlist_view.py`). The set
+takes tile A's place; the sound for the song picked is on the tile beside it, played as in Play.
+
+- **Adding a song asks for it**: its three ideas are asked for in the background, one song at a time, and wait in
+  the set; nothing takes over the tile. The call is the player's (he asked by adding it).
+- **Each line shows where the song is**: ideas on their way (◌), ideas to choose from (○), a sound chosen (●),
+  saved on the unit (● green), asking failed (!, click to ask again). Named on hover.
+- **Picking a song** puts its chosen sound on the tile, or else its ideas (the round, with its chips). ✓ on the
+  picked line makes the sound on show the song's.
+- **Order**: a line dragged up or down moves the song; × takes it out. Several sets, each named (the name is
+  typed in place), chips to switch, + for a new one.
+- **Save the set to QC** saves each song's sound into the Tone Lab setlist in the set's order, named with its
+  place ("03 Little Wing"); songs without a sound are passed over and counted.
+
+Not yet: levels matched across the set (the Levels tool's part matching, applied to the songs); scenes per
+song from its parts (verse, chorus, solo); building the songs' sounds into the cache while idle, so that going
+through the set with the guitar is a recall each; a slot range of its own on the unit for each set; practising
+through the set without the computer.
 - **Practising with the set.** Moving from song to song (and scene to scene) with the guitar in hand, without
   touching the computer: the unit's own footswitches, the cache, nothing borrowed meanwhile. *Later.*
