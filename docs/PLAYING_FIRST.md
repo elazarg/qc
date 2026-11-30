@@ -104,7 +104,14 @@ takes tile A's place; the sound for the song picked is on the tile beside it, pl
 - **Save the set to QC** saves each song's sound into the Tone Lab setlist in the set's order, named with its
   place ("03 Little Wing"); songs without a sound are passed over and counted.
 
-Not yet: levels matched across the set (the Levels tool's part matching, applied to the songs); scenes per
+- **Match levels** brings every song to one loudness. Each song's chosen sound, its Shape knobs applied, is
+  played silently through the unit and measured (integrated loudness, true peak); one loudness is planned: the
+  music reference's when one is set, otherwise the quietest song's, never past a true peak of −3 dBTP. Each trim
+  is written into the song's sound as the volume is written (the output faders, then a clean trim at the end;
+  never the amp), as a new version that becomes the song's. The button is dimmed while the songs are the ones
+  matched last (its hover says at what loudness); a song whose sound changes since makes it active again.
+
+Not yet: a song deliberately louder or quieter than the rest (a solo spot); scenes per
 song from its parts (verse, chorus, solo); building the songs' sounds into the cache while idle, so that going
 through the set with the guitar is a recall each; a slot range of its own on the unit for each set; practising
 through the set without the computer.

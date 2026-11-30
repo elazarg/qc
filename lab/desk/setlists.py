@@ -210,6 +210,101 @@ class Setlists:
         # The player asked by adding the song: the call is theirs, answered without taking over the tile.
         self.studio.asking.new_round(request, quiet=True, then=arrived, missed=missed)
 
+    # ---- levels across the set ----
+
+    def matched(self):
+        """Whether the songs' sounds are the ones whose levels were matched last (and there are two or more)."""
+        found = self.current()
+        sounds = [item["sound"] for item in found["items"] if item.get("sound")]
+        return len(sounds) >= 2 and found.get("levels", {}).get("sounds") == sounds
+
+    def match_levels(self):
+        """Play every song's chosen sound silently through the unit, measure how loud each is (integrated
+        loudness and true peak, `levels.measure_sounds`), and bring them to one loudness (`levels.plan`): the
+        music reference's when one is set, otherwise the quietest song's, never past a true peak of −3 dBTP. Each
+        trim is written into the song's sound the way the volume is (`levels.with_volume`: the output faders, then
+        a clean trim at the end; never the amp), as a new version of it, which becomes the song's."""
+        from lab.tools.common import heard_chain
+
+        studio = self.studio
+        found = self.current()
+        chosen = [(index, item) for index, item in enumerate(found["items"]) if item.get("sound")]
+        if len(chosen) < 2:
+            studio.say("Choose sounds for two songs or more first.")
+            return
+        if studio.phrase is None:
+            studio.say("Record or choose a phrase first: the songs are measured by playing it through them.")
+            return
+        sounds = {}
+        for index, item in chosen:
+            try:
+                sounds[str(index)] = studio.store.sound(item["sound"])
+            except (OSError, ValueError):
+                continue
+        reference = studio.media_reference
+        studio.stop()
+        studio.begin("set levels", f"Measuring the {len(sounds)} songs' levels, silently…")
+        studio.ear.lent()
+
+        def measured(readings):
+            from lab.tools.levels import plan
+
+            try:
+                planned = plan({name: {"lufs": record.get("lufs"), "true_peak_db": record.get("true_peak_db"),
+                                       "clipped": record.get("clipped")} for name, record in readings.items()},
+                               target_lufs=reference["lufs"] if reference else None)
+            except ValueError as error:
+                studio.fault(f"The set's levels could not be matched: {error}")
+                return
+            self.apply_levels(found, sounds, planned)
+
+        studio.later(studio.host.call("lab.tools.levels.measure_sounds",
+                                      {name: heard_chain(sound) for name, sound in sounds.items()},
+                                      studio.phrase[1]),
+                     measured, lambda error: studio.fault(f"The set's levels could not be measured: {error}"),
+                     doing="set levels")
+
+    def apply_levels(self, found, sounds, planned):
+        from lab.sound.sounds import Sound
+        from lab.tools.levels import with_volume
+
+        studio = self.studio
+        items, short, skipped, shown = found["items"], [], [], False
+        for row in planned["rows"]:
+            index = int(row["name"])
+            sound = sounds[row["name"]]
+            title = items[index]["request"]
+            if row.get("trim_db") is None:
+                skipped.append(f"{title} ({row.get('issue', 'not measured')})")
+                continue
+            chain, applied = with_volume(sound.chain, row["trim_db"])
+            if abs(applied - row["trim_db"]) >= .5:
+                short.append(title)
+            if not applied:
+                continue
+            copy = Sound(sound.name[:24], chain, {"kind": "revised", "from": sound.id,
+                                                   "request": f"Level matched in {found['name']}"},
+                         parent=sound.id, knobs=dict(sound.knobs), explanation=sound.explanation)
+            studio.store.save(copy)
+            items[index]["sound"] = copy.id
+            for side in ("a", "b"):
+                if getattr(studio.state, side) == sound.id:
+                    studio.put(side, copy)
+                    shown = True
+        if not shown:
+            studio._show()                  # measuring used the unit: the sound on show goes back on it
+        found["levels"] = {"sounds": [item["sound"] for item in items if item.get("sound")],
+                           "lufs": planned["planned_base_lufs"]}
+        self.keep()
+        said = f"The set's songs now play at {planned['planned_base_lufs']:.0f} LUFS."
+        if planned.get("lowered_for_headroom"):
+            said += " Lower than asked, so that none passes the true-peak ceiling."
+        if short:
+            said += f" {', '.join(short)} could not be raised that far without passing the unit's ceiling."
+        if skipped:
+            said += f" Left as they are: {'; '.join(skipped)}."
+        studio.say(said)
+
     # ---- the set on the unit ----
 
     def preset_name(self, number, item):

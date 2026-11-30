@@ -56,6 +56,12 @@ class SetlistView:
                               highlightbackground=RULE, disabledforeground=DIM)
         self.save.pack(side="right")
         named(self.save, self.save_words)
+        self.level = tk.Button(bottom, text="Match levels", command=self.sets.match_levels, relief="flat",
+                               borderwidth=0, padx=12, pady=5, cursor="hand2", font=(FONT, 10, "bold"), bg=TILE,
+                               fg=INK, activebackground=RULE, activeforeground=INK, highlightthickness=1,
+                               highlightbackground=RULE, disabledforeground=DIM)
+        self.level.pack(side="right", padx=(0, 6))
+        named(self.level, self.level_words)
         adding = tk.Frame(self.frame, bg=mix(TILE, DARK, .5), highlightthickness=1, highlightbackground=RULE)
         adding.pack(side="bottom", fill="x", pady=(8, 0))
         self.add_line = tk.Entry(adding, font=(FONT, 10), bg=adding["bg"], fg=INK, relief="flat",
@@ -78,7 +84,8 @@ class SetlistView:
         on_show = studio.sound(studio.state.side)
         key = (found["name"], tuple(sets.names()), sets.chosen, on_show and on_show.id, sets.asking,
                tuple((item["request"], item.get("round"), item.get("sound"), sets.status(item))
-                     for item in found["items"]), sets.saving is not None)
+                     for item in found["items"]), sets.saving is not None, sets.matched(),
+               "set levels" in studio.doing)
         if key == self.key:
             return
         self.key = key
@@ -101,6 +108,9 @@ class SetlistView:
         wheel(self.view)
         ready = any(item.get("sound") for item in found["items"])
         self.save.configure(state="normal" if ready and sets.saving is None else "disabled")
+        enough = sum(bool(item.get("sound")) for item in found["items"]) >= 2
+        self.level.configure(state="normal" if enough and not sets.matched() and "set levels" not in studio.doing
+                             else "disabled")
 
     def line(self, index, item, on_show):
         sets = self.sets
@@ -141,6 +151,17 @@ class SetlistView:
             part.bind("<ButtonPress-1>", lambda event, index=index: self.press(index, event))
             part.bind("<ButtonRelease-1>", lambda event, index=index: self.release(index, event))
         return row
+
+    def level_words(self):
+        found = self.sets.current()
+        if "set levels" in self.studio.doing:
+            return "Measuring the songs' levels…"
+        if self.sets.matched():
+            return f"The songs play at {found['levels']['lufs']:.0f} LUFS, matched"
+        if sum(bool(item.get("sound")) for item in found["items"]) < 2:
+            return "Choose sounds for two songs or more first"
+        return ("Every song as loud as the others: each measured silently through the unit, then its own level "
+                "set, the tone left alone")
 
     def save_words(self):
         if self.sets.saving is not None:

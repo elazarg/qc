@@ -93,6 +93,56 @@ class SetlistTest(StudioCase):
         self.assertEqual([sets.status(item) for item in sets.current()["items"]], ["saved", "saved", "waiting"])
 
 
+class SetLevelsTest(StudioCase):
+    def choose(self, *chains):
+        sets = self.studio.sets
+        for number, found in enumerate(chains, 1):
+            sound = Sound(f"Song {number}", found, {"kind": "designed"})
+            self.studio.store.save(sound)
+            sets.current()["items"].append({"request": f"Song {number}", "round": None, "sound": sound.id})
+        return sets
+
+    def loudness(self, sounds):
+        from lab.tools.common import heard_chain
+
+        readings = self.host.call("lab.tools.levels.measure_sounds",
+                                  {str(n): heard_chain(sound) for n, sound in enumerate(sounds)},
+                                  self.studio.phrase[1]).result(60)
+        return [readings[str(n)]["lufs"] for n in range(len(sounds))]
+
+    def test_the_songs_are_brought_to_one_loudness_in_their_own_levels_never_the_amp(self):
+        sets = self.choose(chain(V30, gain_db=-8.), chain(V30), chain(V30, gain_db=-3.))
+        before = [self.studio.store.sound(item["sound"]) for item in sets.current()["items"]]
+        self.assertGreater(max(self.loudness(before)) - min(self.loudness(before)), 6)
+        self.assertFalse(sets.matched())
+        sets.match_levels()
+        self.settle(60)
+        after = [self.studio.store.sound(item["sound"]) for item in sets.current()["items"]]
+        heard = self.loudness(after)
+        self.assertLess(max(heard) - min(heard), 1.)
+        self.assertTrue(sets.matched())
+        self.assertEqual(after[0].id, before[0].id)                     # the quietest is left as it is
+        for old, new in zip(before[1:], after[1:]):
+            self.assertEqual(new.parent, old.id)                        # a new version of the song's sound
+            self.assertEqual(new.chain.block(0, 0), old.chain.block(0, 0))
+        self.assertIn("LUFS", self.studio.state.status)
+
+    def test_a_song_whose_sound_changed_since_is_no_longer_matched(self):
+        sets = self.choose(chain(V30, gain_db=-6.), chain(V30))
+        sets.match_levels()
+        self.settle(60)
+        self.assertTrue(sets.matched())
+        other = Sound("Another", chain(PLEXI, V30), {"kind": "designed"})
+        self.studio.store.save(other)
+        sets.current()["items"][1]["sound"] = other.id
+        self.assertFalse(sets.matched())
+
+    def test_one_song_is_not_a_set_to_match(self):
+        sets = self.choose(chain(V30))
+        sets.match_levels()
+        self.assertIn("two songs or more", self.studio.state.status)
+
+
 class SetlistDeskTest(DeskCase):
     def test_the_set_takes_as_place_beside_the_sound_and_its_songs_are_picked_there(self):
         self.studio.assistant.run = lambda *args, **options: a_round()
