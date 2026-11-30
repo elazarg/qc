@@ -12,8 +12,8 @@ import unittest
 from unittest import mock
 
 from lab import knowledge
-from lab.kitchen import larder
-from lab.sound import catalog
+from lab.kitchen import larder, screen
+from lab.sound import catalog, words
 from lab.sound.chain import Block, substituted
 from lab.sound.sounds import Sound
 
@@ -58,6 +58,22 @@ class LarderTest(unittest.TestCase):
         loader = Block(catalog.IR_LOADER)
         self.assertEqual(larder.substitutes(loader, chain(PLEXI)), [])
 
+    def test_a_dish_is_sent_back_only_for_what_its_chain_has_a_remedy_for(self):
+        for _, remark in larder.COMPLAINTS:
+            self.assertIsNotNone(words.read(remark), remark)        # every remark is one the reader knows
+        offered = dict(larder.complaints(["drive", "brightness"]))
+        self.assertIn("Too hot", offered)
+        self.assertNotIn("Too wet", offered)                        # nothing that makes it wet or dry
+        self.assertEqual(larder.complaints([]), [])
+
+    def test_a_dish_is_written_as_a_recipe_in_its_chains_order_with_the_amounts_stated(self):
+        dish = Sound("Crunch", chain(PLEXI, V30, DELAY, **{str(PLEXI): {"GAIN": 7}}), {"kind": "designed"},
+                     knobs={"drive": .4, "body": -.2})
+        method, seasoned = larder.written(dish)
+        self.assertEqual([block.model for block, _, _ in method], [PLEXI, V30, DELAY])
+        self.assertIn("GAIN 7", method[0][1])
+        self.assertEqual(seasoned, [("Heat", .4), ("Richness", -.2)])
+
     def test_preparations_are_named_once_each_with_settings(self):
         ways = larder.preparations(PLEXI)
         self.assertTrue(ways)
@@ -88,7 +104,8 @@ class KitchenTest(DeskCase):
                 self.assertFalse(gone.winfo_ismapped(), (size, gone))
             for stays in (desk.learn_symbol, desk.kitchen_symbol, desk.chooser):
                 self.assertTrue(stays.winfo_ismapped(), size)
-            self.assertEqual(kitchen.frame.winfo_width(), size[0] - 40)
+            self.assertEqual(kitchen.frame.winfo_width(), size[0])        # light from edge to edge
+            self.assertEqual(kitchen.frame.cget("bg"), screen.WALL)
             self.assertEqual(wide_children(kitchen.frame, kitchen.frame.winfo_width()), [], size)
             for part in (kitchen.frame, kitchen.order, kitchen.card_place, *kitchen.transport.values()):
                 self.assertTrue(part.winfo_ismapped() and inside(part, self.root), (size, part))
@@ -107,6 +124,8 @@ class KitchenTest(DeskCase):
         self.assertEqual(desk.panel, "Shape")
         for back in (desk.body, desk.names, desk.tray, desk.tiles["a"][0], desk.request):
             self.assertTrue(back.winfo_ismapped(), back)
+        self.assertEqual((int(str(desk.page.cget("padx"))), int(str(desk.page.cget("pady")))), (20, 16))
+        self.assertEqual(desk.body.winfo_rootx() - self.root.winfo_rootx(), 20)     # the desk's margins are back
         self.cook()
         self.learn()
         self.assertTrue(desk.learning_on)
@@ -242,6 +261,64 @@ class KitchenTest(DeskCase):
             cook.invoke()
         self.assertEqual([call.args[0] for call in asked.call_args_list], ["something warm", target])
         self.assertEqual(kitchen.order.get(), "")
+
+    def test_sending_a_dish_back_says_the_remark_and_offers_only_what_it_can_take(self):
+        kitchen = self.cook()
+        offered = [found.words.cget("text") for found in kitchen.complaint_chips]
+        self.assertEqual(offered, [complaint for complaint, _ in larder.complaints(self.studio.available())])
+        self.assertIn("Too hot", offered)
+        before = self.studio.sound("b").knobs.get("drive", 0.)
+        hot = next(found for found in kitchen.complaint_chips if found.words.cget("text") == "Too hot")
+        hot.words.event_generate("<ButtonRelease-1>")
+        self.pump()
+        self.assertLess(self.studio.sound("b").knobs.get("drive", 0.), before)
+
+    def test_this_dish_is_its_recipe_and_the_heart_puts_it_among_your_recipes_to_cook_again(self):
+        kitchen = self.cook()
+        kitchen.open_page("This dish")
+        self.root.update()
+        texts = self.texts(kitchen.card_place)
+        for word in ("Method", "Brit Plexi 50 Normal", "Digital Delay (ST)", "Keep in your recipes"):
+            self.assertIn(word, texts)
+        keep = next(child for child in self.all_children(kitchen.card_place)
+                    if hasattr(child, "words") and child.words.cget("text") == "Keep in your recipes")
+        keep.words.event_generate("<ButtonRelease-1>")
+        self.pump()
+        self.assertIn("keeper", self.studio.sound("b").marks)
+        self.assertIn("Kept in your recipes", self.texts(kitchen.card_place))
+        kept = self.studio.state.b
+        kitchen.open_page("Cookbook")
+        self.studio.select("a")
+        self.pump()
+        texts = self.texts(kitchen.card_place)
+        self.assertLess(texts.index("Your recipes"), texts.index("From the book"))
+        entry = next(child for child in self.all_children(kitchen.card_place)
+                     if child.winfo_class() == "Label" and child.cget("text") == "Plexi"
+                     and child.master.master is not kitchen.plates["b"][0])
+        entry.event_generate("<ButtonRelease-1>")
+        self.pump()
+        self.assertEqual(self.studio.state.a, kept)                 # cooked again, on the plate chosen
+
+    def test_a_new_round_opens_the_specials_and_one_is_served_on_b(self):
+        from gallery import a_round
+
+        kitchen = self.cook()
+        self.assertEqual(kitchen.page, "Cookbook")
+        self.studio.assistant.run = lambda *args, **options: a_round()
+        self.studio.ask("A British crunch")
+        self.pump()
+        self.assertEqual(kitchen.page, "Specials")
+        found = self.studio.round()
+        names = [self.studio.store.sound(item["sound"]).name for item in found["candidates"]]
+        self.assertIn(f"2   {names[1]}", self.texts(kitchen.card_place))
+        second = next(child for child in self.all_children(kitchen.card_place)
+                      if child.winfo_class() == "Label" and child.cget("text") == f"2   {names[1]}")
+        second.event_generate("<ButtonRelease-1>")
+        self.pump()
+        self.assertEqual(self.studio.state.b, found["candidates"][1]["sound"])
+        kitchen.open_page("Cookbook")
+        self.studio.say("something else")
+        self.assertEqual(kitchen.page, "Cookbook")                   # the same round does not open them again
 
     def all_children(self, widget):
         for child in widget.winfo_children():

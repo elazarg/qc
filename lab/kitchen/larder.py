@@ -10,7 +10,12 @@ The kitchen (`lab.kitchen.screen`) speaks of sound as cooking. Its words, and wh
                   named settings
     substitute    another model of the same kind in an ingredient's place
     taste         a Shape knob, by the quality it gives the dish (`TASTES`)
-    recipe        a documented sound from the cookbook (`gear.json`'s recipes)
+    recipe        a documented sound from the cookbook (`gear.json`'s recipes); the dish's own recipe is its
+                  chain written out in order, with the amounts stated and the tastes it was seasoned to
+    your recipes  the sounds the player kept (the heart on the desk)
+    specials      the round's three designs, and three more on request
+    send it back  a remark in players' words (the desk's ask line takes the same), from a short list of what a
+                  dish can be wrong in (`COMPLAINTS`)
     order         a request, typed as on the desk's ask line
 
 Nothing here draws or writes: the screen draws, and `Studio` changes the sound.
@@ -31,6 +36,12 @@ NOT_SUBSTITUTED = ("IRLoader", "Neural Capture", "Splitter", "Mixer", "Internal 
 # hover, so that the two screens can be told apart and matched.
 TASTES = (("drive", "Heat"), ("brightness", "Zest"), ("texture", "Grain"), ("punch", "Bite"),
           ("body", "Richness"), ("space", "Aroma"), ("jazz", "Sweetness"))
+
+
+# What a dish can be sent back for, and the remark in players' words that is said for it (`lab.sound.words`).
+COMPLAINTS = (("Too hot", "too distorted"), ("Too mild", "too clean"), ("Too sharp", "harsh"),
+              ("Fizzy", "fizzy"), ("Muddy", "muddy"), ("Thin", "thin"), ("Dull", "too dark"),
+              ("Too wet", "too wet"), ("Too dry", "too dry"))
 
 
 def course(block):
@@ -118,6 +129,41 @@ def substitutes(block, chain):
            if model.category == info.category and model.id != info.id and model.id not in locked]
     rated = [(model, goes_with(model.id, others)) for model in kin]
     return sorted(rated, key=lambda pair: (not pair[1], pair[0].name.casefold()))
+
+
+def complaints(available):
+    """What a dish whose chain has these Shape knobs can be sent back for, as (complaint, remark): only those
+    with a remedy it can take, so that sending one back never becomes a request to the assistant."""
+    from lab.sound import words
+
+    usable = set(available)
+    return [(complaint, remark) for complaint, remark in COMPLAINTS
+            if (reading := words.read(remark)) is not None and words.usable(reading, usable)]
+
+
+AMOUNTS = 4             # the stated controls of an ingredient its line in a recipe gives
+
+
+def written(sound):
+    """The dish as a recipe: its method, an (ingredient, amounts, left out) line for each block in the chain's
+    order, the amounts being the controls it states (`sounds.settings`) as "GAIN 5 · TREBLE 7"; and the tastes it
+    was seasoned to, as (taste, position) for every taste turned."""
+    from lab.sound.sounds import settings
+
+    method = []
+    for _, _, block in sound.chain.blocks:
+        stated = list(settings(block).items())[:AMOUNTS]
+        amounts = " · ".join(f"{name} {value:g}" if isinstance(value, (int, float)) else f"{name} {value}"
+                             for name, value in stated)
+        method.append((block, amounts, block.bypass is True))
+    seasoned = [(word, sound.knobs[key]) for key, word in TASTES if sound.knobs.get(key)]
+    return method, seasoned
+
+
+def yours(store, at_most=12):
+    """The sounds the player kept, newest first: their own recipes."""
+    kept = [sound for sound in store.sounds() if "keeper" in sound.marks]
+    return kept[::-1][:at_most]
 
 
 def cookbook():

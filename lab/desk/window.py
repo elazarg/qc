@@ -268,7 +268,7 @@ class Desk:
     def build(self):
         page = self.page = tk.Frame(self.root, bg=PAPER, padx=20, pady=16)
         page.pack(fill="both", expand=True)
-        top = tk.Frame(page, bg=PAPER)
+        top = self.top_row = tk.Frame(page, bg=PAPER)
         top.pack(fill="x")
         # The learning symbol: pressed, the learning screen takes the place of everything below this row; pressed
         # again, the desk is back as it was. It is lit while the learning screen is on.
@@ -1051,7 +1051,10 @@ class Desk:
         self.search.icon.place_forget()
         self.body.pack_forget()
         self.names.pack_forget()
-        self.kitchen.frame.pack(fill="both", expand=True, pady=(12, 0))
+        # The kitchen is light, from edge to edge under the top row, which stays dark above it as a header.
+        self.page.configure(padx=0, pady=0)
+        self.top_row.pack_configure(padx=20, pady=(16, 12))
+        self.kitchen.frame.pack(fill="both", expand=True)
         self.kitchen_on = True
         self.kitchen_symbol.configure(bg=TILE, highlightbackground=ACCENT)
         self.kitchen_glyph.configure(bg=TILE, fg=ACCENT)
@@ -1067,6 +1070,8 @@ class Desk:
 
         self.kitchen.hidden()
         self.kitchen.frame.pack_forget()
+        self.page.configure(padx=20, pady=16)
+        self.top_row.pack_configure(padx=0, pady=0)
         self.kitchen_on = False
         self.kitchen_symbol.configure(bg=PAPER, highlightbackground=RULE)
         self.kitchen_glyph.configure(bg=PAPER, fg=SOFT)

@@ -322,13 +322,14 @@ class Chips(tk.Frame):
             chip.configure(bg=CHOSEN if lit else self["bg"], fg=(INK if lit else SOFT) if self.enabled else DIM)
 
 
-def scrolled(parent):
+def scrolled(parent, thumb=RULE):
     """A frame that scrolls up and down inside `parent` when what it holds is taller: (the canvas to place, the
     frame to build into). The bar is there only while there is something to scroll to: a thin one in the desk's
-    own colours, dragged or clicked to move. The wheel scrolls too (`wheel`, once the frame is built)."""
+    own colours (its thumb in `thumb`), dragged or clicked to move. The wheel scrolls too (`wheel`, once the
+    frame is built)."""
     canvas = tk.Canvas(parent, bg=parent["bg"], highlightthickness=0, borderwidth=0)
     bar = tk.Frame(parent, bg=parent["bg"], width=6)
-    thumb = tk.Frame(bar, bg=RULE)
+    thumb = tk.Frame(bar, bg=thumb)
     inner = tk.Frame(canvas, bg=parent["bg"])
     held = canvas.create_window((0, 0), anchor="nw", window=inner)
 

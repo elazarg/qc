@@ -205,9 +205,13 @@ class Gallery:
 
     def kitchen(self):
         desk, studio = self.desk, self.studio
-        self.shoot("kitchen", desk.cook)
+        self.shoot("kitchen", desk.cook)                    # a round is on: the specials are open
         kitchen = desk.kitchen
-        self.shoot("kitchen-recipe", lambda: kitchen.open_recipe(kitchen_first_recipe()))
+        studio.mark("keeper")
+        self.shoot("kitchen-recipe", lambda: (kitchen.open_page("Cookbook"),
+                                              kitchen.open_recipe(kitchen_first_recipe())))
+        self.shoot("kitchen-this-dish", lambda: (studio.turn({"drive": .4, "brightness": -.2}),
+                                                 kitchen.open_page("This dish")))
         sound = studio.sound(studio.state.side)
         if sound is not None and sound.chain.blocks:
             amp = next(((r, column) for r, column, block in sound.chain.blocks
