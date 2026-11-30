@@ -4,8 +4,13 @@ The kitchen (`lab.kitchen.screen`) speaks of sound as cooking. Its words, and wh
 
     dish          the sound on the side chosen (A or B: the two plates)
     ingredient    a block of its chain
-    course        where an ingredient sits in the dish: the base (drive, amp, cab, capture, IR), the seasoning
-                  (compression, EQ, filter, pitch and the rest) and the garnish (modulation, delay, reverb)
+    the line      the chain as stations in its order, from the guitar (the produce) on: at each, what was measured
+                  of the dish as it leaves it (`MEASURES`), listened to quietly while the unit is free
+                  (`lab.desk.stations`)
+    station       an ingredient's place on the line
+    course        what an ingredient is to the dish: the base (drive, amp, cab, capture, IR), the seasoning
+                  (compression, EQ, filter, pitch and the rest) or the garnish (modulation, delay, reverb), said
+                  on a station's hover and at the top of its card
     preparation   a way to set an ingredient: a start players use (from `gear.json`), or one of the unit's own
                   named settings
     substitute    another model of the same kind in an ingredient's place
@@ -139,6 +144,48 @@ def complaints(available):
     usable = set(available)
     return [(complaint, remark) for complaint, remark in COMPLAINTS
             if (reading := words.read(remark)) is not None and words.usable(reading, usable)]
+
+
+# What the line shows of the dish as it leaves each station, each named for what it measures (`measure.Heard`,
+# `probe.Probe`): (name, how it is read from a record, units, the guitar's own value, the range drawn, the least
+# change that is said).
+MEASURES = (
+    ("harmonics", lambda record: (record.get("probe") or {}).get("distortion_db"), "dB", -70., (-70., 0.), 3.),
+    ("highs", lambda record: record.get("brightness_db"), "dB", 0., (-12., 12.), 1.5),
+    ("lows", lambda record: record.get("low_end_db"), "dB", 0., (-12., 12.), 1.5),
+    ("compression", lambda record: record.get("compression"), "", 0., (-1., 1.), .1),
+    ("after the note", lambda record: (record.get("probe") or {}).get("late_energy_db"), "dB", -70., (-45., 0.), 3.),
+)
+GUITAR = {name: plain for name, _, _, plain, _, _ in MEASURES}      # the produce, as it comes in: nothing added
+
+
+def leaving(record):
+    """What a record of listening says of the dish as it leaves a station, by `MEASURES`' names; None for what it
+    did not measure, and None for a record of a listen that failed or that was never made."""
+    if not record or "failed" in record:
+        return None
+    return {name: (float(value) if isinstance(value, (int, float)) else None)
+            for name, read, *_ in MEASURES for value in (read(record),)}
+
+
+def figure(name, value):
+    """A measured value as it is shown: dB to a tenth where a tenth is heard, compression to a hundredth."""
+    units = next(found for measure, _, found, *_ in MEASURES if measure == name)
+    if not units:
+        return f"{value:+.2f}"
+    digits = 1 if name in ("highs", "lows") else 0
+    return f"{value:+.{digits}f} {units}"
+
+
+def changed(before, after):
+    """What a station did, as [(name, change)]: each measure that moved by at least what is said, the largest
+    against that least first. `before` and `after` as `leaving` gives them."""
+    found = []
+    for name, _, _, _, _, least in MEASURES:
+        was, now = (before or {}).get(name), (after or {}).get(name)
+        if was is not None and now is not None and abs(now - was) >= least:
+            found.append((name, now - was, abs(now - was) / least))
+    return [(name, change) for name, change, _ in sorted(found, key=lambda item: -item[2])]
 
 
 AMOUNTS = 4             # the stated controls of an ingredient its line in a recipe gives

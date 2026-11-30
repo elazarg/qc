@@ -13,7 +13,8 @@ played during a listen ends it, and the guitar is heard again at once):
 1. knobs turned on a sound, once they have stood still for `settle_seconds`, are checked (`check_shaping`);
 2. once the unit has been left alone (or the strings quiet) for `idle_seconds`: the sounds on A and B, then the designs of the round on
    show, each that has not been heard as it plays now; then those heard with an earlier layout of the test
-   signals;
+   signals; then, while the kitchen shows a dish, its line: the dish as it leaves each block (`stations`), one
+   the player asked about first and without waiting for the quiet;
 3. A and B are made ready again if listening used the unit, and three more designs are prepared.
 
 Before the unit is borrowed it is asked what it is on (`look_first`): a preset the player chose there by hand is
@@ -24,6 +25,7 @@ that the unit turned away, says nothing about the sound and is made again later.
 
 import time
 
+from lab.desk.stations import Stations
 from lab.sound import knobs
 
 SETTLE_SECONDS = 4.     # a turn is checked by listening once no knob has moved for this long
@@ -57,6 +59,7 @@ class Listening:
         self.borrowed = False             # something used the unit: A and B are made ready again afterwards
         self.settled = None               # what was on show when nothing was left to hear or prepare
         self.quick_levels = {}            # sound id -> short measurement or failure, for its exact setting
+        self.stations = Stations(self)    # the line: a sound as it leaves each block of its chain
 
     # ---- what the studio tells it ----
 
@@ -195,14 +198,19 @@ class Listening:
                 return
             if self.check_shaping(now):
                 return
-        on_show = (studio.state.a, studio.state.b, studio.state.round, studio.phrase_key(), studio.state.scene)
-        if now - self.free_since < self.idle_seconds or self.settled == on_show:
+        on_show = (studio.state.a, studio.state.b, studio.state.round, studio.phrase_key(), studio.state.scene,
+                   self.stations.on_show())
+        waited = now - self.free_since >= self.idle_seconds or self.stations.asked is not None
+        if not waited or self.settled == on_show:
             return
-        sound = self.next_to_hear()
-        if sound is not None and not self.looked:
+        sound = self.next_to_hear() if self.stations.asked is None else None
+        station = self.stations.next() if sound is None else None
+        if (sound is not None or station is not None) and not self.looked:
             self.look_first()
         elif sound is not None:
             self.listen(sound)
+        elif station is not None:
+            self.stations.listen(*station)
         elif self.borrowed:
             self.borrowed = False
             studio._show()                            # listening used the unit: A and B go back, knobs as they stand

@@ -13,12 +13,14 @@ the other way round.
 The player is the chef; the kitchen and its sous-chef help, quietly, or when asked (docs/KITCHEN.md). It is
 light, as a kitchen is: white counters on a warm white wall, under the desk's dark top row. At the top, the two
 plates (A and B; the one chosen is the dish shown), and beside them tasting: the guitar, the phrase once and
-round, and undo. Below, the dish: its three courses side by side, each ingredient a tile to click; under
-them its tastes (Shape knobs, three to a line) and what the chef finds it too much of. Beside the dish, a card with three pages: the
+round, and undo. Below, the dish on the line: the guitar, then each ingredient as a station in the chain's
+order, a tile to click, showing what was measured of the dish as it leaves it (listened to quietly while the
+unit is free, `lab.desk.stations`); under them its tastes (Shape knobs, three to a line) and what the chef finds
+it too much of. Beside the dish, a card with three pages: the
 ideas the sous-chef brought when asked (the round's designs), the cookbook (the player's own recipes, then
 documented sounds) and this dish
-written as a recipe, with the heart that keeps it; an ingredient picked on the dish takes the card's place, with
-its preparations and substitutes. At the bottom, the line where the sous-chef is asked for something, and the kitchen's own status line.
+written as a recipe, with the heart that keeps it; an ingredient picked on the line takes the card's place, with
+what the dish is as it leaves it, its preparations and substitutes. At the bottom, the line where the sous-chef is asked for something, and the kitchen's own status line.
 """
 
 import tkinter as tk
@@ -55,6 +57,8 @@ BOOK = ""
 GAP = 10                # between the parts of the counter
 TRACK = 96              # a taste's track, in pixels: three to a line fit the dish at the smallest window
 ACROSS = 3              # tastes to a line
+STATION = 118           # a station's width on the line, in pixels: four to a row at the smallest window
+BARS = 40               # the height of a station's bars
 PAGES = ("Ideas", "Cookbook", "This dish")
 
 
@@ -128,9 +132,9 @@ class Kitchen:
         self.every_substitute = False   # whether the card lists every substitute, or those that go with the dish
         self.dragging = False           # a taste is being turned: the dish is left as it is
         self.dish_key = self.card_key = None
-        self.names = []                 # the ingredients' names on the dish, to wrap at their course's width
-        self.courses = {}               # each course's panel on the dish, by course
-        self.course_row = self.tastes_panel = None
+        self.stations = []              # the line's stations on the dish, the guitar first, as tiles
+        self.line_row = self.line_panel = self.tastes_panel = None
+        self.across = 0                 # stations to a row of the line, as last laid out
         self.complaint_chips = []       # what the dish can be sent back for, as chips
         self.tabs = {}                  # the card's pages, by name, while no ingredient is picked
         self.filling = None             # the job that works out the courses' height once the layout is idle
@@ -176,8 +180,8 @@ class Kitchen:
             self.transport[mode] = press
 
         # From the bottom up, so that in a small window the dish gives way and these are never squeezed.
-        self.line = tk.Label(frame, bg=WALL, fg=INK, font=(FONT, 10), anchor="w", justify="left")
-        self.line.pack(side="bottom", fill="x", pady=(6, 0))
+        self.status = tk.Label(frame, bg=WALL, fg=INK, font=(FONT, 10), anchor="w", justify="left")
+        self.status.pack(side="bottom", fill="x", pady=(6, 0))
         asking = counter(frame)
         asking.pack(side="bottom", fill="x", pady=(GAP + 2, 0))
         self.ask_line = tk.Entry(asking, font=(FONT, 12), bg=COUNTER, fg=INK, relief="flat", insertbackground=INK)
@@ -196,7 +200,6 @@ class Kitchen:
         self.dish_holder.grid(row=0, column=0, sticky="nsew")
         self.dish_view, self.dish = scrolled(self.dish_holder, thumb=FAINT)
         self.dish_view.pack(fill="both", expand=True)
-        self.dish.bind("<Configure>", lambda event: self.wrap_names(event.width), add="+")
         self.card_place = counter(middle, width=CARD, padx=14, pady=12)
         self.card_place.grid(row=0, column=1, sticky="ns", padx=(GAP // 2, 0))
         self.card_place.pack_propagate(False)
@@ -211,11 +214,12 @@ class Kitchen:
 
     def hidden(self):
         self.on = False
+        self.studio.ear.stations.walk = None     # the line is listened to only while it is on show
 
     def say(self, text, working=""):
         """The line at the bottom: what the desk is working on, if anything, then what its status line says."""
         fault = self.studio.state.status_kind == "fault" and text
-        self.line.configure(text=f"{working}   {text}" if working and text else working or text,
+        self.status.configure(text=f"{working}   {text}" if working and text else working or text,
                             fg=FAULT if fault else INK if text else DIM)
 
     def tick(self):
@@ -248,14 +252,18 @@ class Kitchen:
         if self.picked and (sound is None or self.picked[0] != state.side
                             or sound.chain.block(*self.picked[1:]) is None):
             self.picked, self.every_substitute = None, False
+        line = studio.ear.stations
+        line.walk = state.side if self.on and sound is not None else None
+        known = line.known(sound) if sound is not None else []
+        heard = tuple(None if record is None else "failed" in record for record in known)
         key = (state.side, state.blind, sound and sound.id, sound and sound.chain.digest(),
-               sound and tuple(sorted(sound.knobs.items())), self.picked)
+               sound and tuple(sorted(sound.knobs.items())), self.picked, heard, line.listening, line.asked)
         if key != self.dish_key and not self.dragging:
             self.dish_key = None            # until it is drawn whole
             self.draw_dish(sound)
             self.dish_key = key
         card = (state.side, state.b, state.round, sound and sound.id, sound and tuple(sound.marks), self.picked,
-                self.page, self.recipe, self.every_substitute)
+                self.page, self.recipe, self.every_substitute, self.picked and (heard, line.listening, line.asked))
         if card != self.card_key:
             self.card_key = None
             self.draw_card(sound)
@@ -265,8 +273,8 @@ class Kitchen:
         """The dish: its three courses side by side, then its tastes and what it can be sent back for."""
         for child in self.dish.winfo_children():
             child.destroy()
-        self.names, self.courses, self.complaint_chips = [], {}, []
-        self.course_row = self.tastes_panel = None
+        self.stations, self.complaint_chips, self.across = [], [], 0
+        self.line_row = self.line_panel = self.tastes_panel = None
         if sound is None:
             empty = tk.Frame(self.dish, bg=WALL)
             empty.pack(fill="x", pady=(60, 0))
@@ -276,26 +284,7 @@ class Kitchen:
             tk.Label(empty, text=said, bg=WALL, fg=SUBTLE, font=(FONT, 10)).pack(pady=(8, 0))
             return
         side = self.studio.state.side
-        # The courses take the height the tastes leave (`fill_height`); each has the same width.
-        courses = self.course_row = tk.Frame(self.dish, bg=WALL)
-        courses.pack(fill="x")
-        courses.columnconfigure((0, 1, 2), weight=1, uniform="course")
-        for place, (course, ingredients) in enumerate(larder.plate(sound.chain).items()):
-            panel = counter(courses, padx=10, pady=10)
-            panel.grid(row=0, column=place, sticky="nsew", padx=(0, GAP // 2))
-            heading(panel, course, COURSE_GLYPHS[course]).pack(fill="x", pady=(0, 8))
-            self.courses[course] = panel
-            if not ingredients:
-                # Nothing in this course: its symbol, faint, where its ingredients would be.
-                tk.Label(panel, text=COURSE_GLYPHS[course], font=icon_font(26), bg=COUNTER, fg=FAINT).pack(
-                    expand=True)
-            for r, column, block in ingredients:
-                found = chip(panel, block.name, lambda r=r, column=column: self.pick(r, column),
-                             glyph=block_glyph(block), faded=block.bypass is True,
-                             lit=SIDE[side] if self.picked == (side, r, column) else None)
-                found.pack(fill="x", pady=(0, 4))
-                named(found, larder.about(block.model)["real"] or block.name)
-                self.names.append(found.words)
+        self.draw_line(sound)
         available = self.studio.available()
         tastes = larder.tastes(available)
         complaints = larder.complaints(available)
@@ -331,33 +320,134 @@ class Kitchen:
             # As many to a line as the row has room for once it is laid out; then the courses fit what is left.
             holder.bind("<Configure>", lambda event, chips=chips: event.width > 1 and (
                 flow(event.widget, chips, width=event.width, gap=4), self.fill_height()), add="+")
-        self.wrap_names(self.dish.winfo_width())
         self.fill_height()
         wheel(self.dish_view)
 
+    def draw_line(self, sound):
+        """The line: the guitar, then each ingredient as a station in the chain's order, as many to a row as fit
+        (`lay_line`). Each station shows what was measured of the dish as it leaves it: the measures of
+        `larder.MEASURES` as bars from where the guitar has them, with a tick where the dish came in, and under
+        them the largest change the station made. A station not yet listened to has its bars empty."""
+        studio = self.studio
+        side, line = studio.state.side, studio.ear.stations
+        known = line.known(sound)
+        self.line_row = tk.Frame(self.dish, bg=WALL)
+        self.line_row.pack(fill="x")
+        self.line_row.columnconfigure(0, weight=1)
+        panel = self.line_panel = counter(self.line_row, padx=10, pady=10)
+        panel.grid(row=0, column=0, sticky="nsew", padx=(0, GAP // 2))
+        self.line_holder = tk.Frame(panel, bg=COUNTER)
+        self.line_holder.pack(fill="x", anchor="n")
+        guitar = self.station(GLYPH["guitar"], studio.state.instrument or "Guitar", larder.GUITAR, None, None,
+                              lambda: None, said=lambda: "The guitar, dry: the produce, as it comes in.")
+        self.stations.append(guitar)
+        before = larder.GUITAR
+        for index, ((row, column, block), record) in enumerate(zip(sound.chain.blocks, known)):
+            after = larder.leaving(record)
+            if after is None and block.bypass is True and before is not None:
+                after = before                       # left out: the dish leaves as it came
+            self.stations.append(self.station(
+                block_glyph(block), block.name, after, before, record,
+                lambda row=row, column=column: self.pick(row, column), faded=block.bypass is True,
+                lit=SIDE[side] if self.picked == (side, row, column) else None,
+                busy=line.listening == (sound.id, index),
+                said=lambda block=block, after=after, record=record: self.station_words(block, after, record)))
+            before = after
+        self.line_holder.bind("<Configure>", lambda event: self.lay_line(event.width), add="+")
+
+    def station(self, glyph, name, after, before, record, action, *, faded=False, lit=None, busy=False, said=None):
+        """One station on the line: its symbol and name, the bars of the dish as it leaves it, and its change."""
+        side = self.studio.state.side
+        bg = mix(lit, COUNTER, .14) if lit else TILE
+        edge = PLAYING if busy else lit or bg
+        found = tk.Frame(self.line_holder, bg=bg, cursor="hand2", padx=8, pady=6, highlightthickness=1,
+                         highlightbackground=edge)
+        top = tk.Frame(found, bg=bg)
+        top.pack(fill="x")
+        mark = tk.Label(top, text=glyph, font=icon_font(13), bg=bg, fg=lit or (FAINT if faded else SUBTLE))
+        mark.pack(side="left")
+        title = tk.Label(found, text=name, font=(FONT, 9, "bold" if lit else "normal"), bg=bg, anchor="nw",
+                         justify="left", wraplength=STATION - 16, height=2, fg=DIM if faded else INK if lit else SOFT)
+        title.pack(fill="x", pady=(4, 2))
+        bars = tk.Canvas(found, width=STATION - 16, height=BARS, bg=bg, highlightthickness=0)
+        bars.pack()
+        self.draw_bars(bars, after, before, SIDE[side])
+        change = larder.changed(before, after) if record is not None and before is not None else []
+        shown = f"{change[0][0]} {larder.figure(change[0][0], change[0][1])}" if change else ""
+        note = tk.Label(found, text=shown, font=(FONT, 8), bg=bg, fg=SUBTLE, anchor="w", justify="left",
+                        wraplength=STATION - 16, height=2)
+        note.pack(fill="x", pady=(2, 0))
+        for part in (found, top, mark, title, bars, note):
+            part.bind("<ButtonRelease-1>", lambda _: action())
+        if said is not None:
+            named(found, said)
+        found.title, found.note, found.bars = title, note, bars
+        return found
+
+    @staticmethod
+    def draw_bars(canvas, after, before, color):
+        """The measures as bars, each from where the guitar has it to where the dish has it as it leaves; a tick
+        where it came in. Only the guitar's marks when nothing is known."""
+        width, height = STATION - 16, BARS
+        step = width / len(larder.MEASURES)
+        for place, (name, _, _, plain, (low, high), _) in enumerate(larder.MEASURES):
+            left, right = place * step + 3, (place + 1) * step - 3
+
+            def y(value, low=low, high=high):
+                share = (min(max(value, low), high) - low) / (high - low)
+                return round(height - 1 - share * (height - 3))
+
+            canvas.create_rectangle(left, 1, right, height - 1, fill=COUNTER, outline="")      # the gauge
+            canvas.create_line(left, y(plain), right, y(plain), fill=FAINT)
+            value = (after or {}).get(name)
+            if value is not None:
+                top, bottom = sorted((y(plain), y(value)))
+                canvas.create_rectangle(left, top, right, max(bottom, top + 2), fill=mix(color, COUNTER, .3),
+                                        outline="")
+            came = (before or {}).get(name) if after is not None else None
+            if came is not None and value is not None and abs(y(came) - y(value)) > 1:
+                canvas.create_line(left - 2, y(came), right + 2, y(came), fill=SUBTLE)
+
+    def station_words(self, block, after, record):
+        """What a station says on hover: the gear it models, then what was measured as the dish leaves it."""
+        real = larder.about(block.model)["real"] or block.name
+        course = larder.course(block)
+        if record is not None and "failed" in record:
+            return f"{real} · {course}\nCould not be listened to: {record['failed']}"
+        if after is None:
+            return f"{real} · {course}\nNot listened to yet: it is, quietly, while the unit is free."
+        measured = " · ".join(f"{name} {larder.figure(name, value)}" for name, value in after.items()
+                              if value is not None)
+        return f"{real} · {course}\nAs it leaves: {measured}"
+
+    def lay_line(self, width):
+        """As many stations to a row as the line's width holds, each the same width, in the chain's order."""
+        across = max(1, (width + GAP // 2) // (STATION + GAP // 2))
+        if across == self.across or not self.stations:
+            return
+        self.across = across
+        for index, found in enumerate(self.stations):
+            found.grid(row=index // across, column=index % across, sticky="nsew",
+                       padx=(0, GAP // 2), pady=(0, GAP // 2))
+        for column in range(across):
+            self.line_holder.columnconfigure(column, minsize=STATION)
+        self.fill_height()
+
     def fill_height(self):
-        """The courses stand as tall as the column leaves them beside the tastes, so the dish fills its place;
-        when they hold more than that, the dish scrolls. Worked out once the layout is idle, not in the middle
-        of it."""
+        """The line stands as tall as the column leaves it beside the tastes, so the dish fills its place; when
+        it holds more than that, the dish scrolls. Worked out once the layout is idle, not in the middle of it."""
         if self.filling is None:
             self.filling = self.frame.after_idle(self._fill_height)
 
     def _fill_height(self):
         self.filling = None
-        courses = self.course_row
-        if courses is None or not courses.winfo_exists():
+        row = self.line_row
+        if row is None or not row.winfo_exists():
             return
         tastes = self.tastes_panel.winfo_reqheight() + GAP if self.tastes_panel is not None else 0
         wanted = max(0, self.dish_holder.winfo_height() - tastes - 2)
-        if int(courses.rowconfigure(0, "minsize")) != wanted:
-            courses.rowconfigure(0, minsize=wanted)
-
-    def wrap_names(self, width):
-        """An ingredient's name goes on to a second line rather than past its course's edge."""
-        wrap = max(70, (width - 2 * GAP) // 3 - 84)     # less the course's and the tile's margins and the symbol
-        for name in self.names:
-            if name.winfo_exists() and name.cget("wraplength") != wrap:
-                name.configure(wraplength=wrap)
+        if int(row.rowconfigure(0, "minsize")) != wanted:
+            row.rowconfigure(0, minsize=wanted)
 
     # ---- the card ----
 
@@ -416,6 +506,7 @@ class Kitchen:
             switch = chip(card, "Put it back in" if block.bypass else "Leave it out",
                           lambda: self.studio.switch_block(row, column))
             switch.pack(anchor="w", pady=(12, 0))
+        self.leaves(card, sound, row, column)
         ways = larder.preparations(block.model)
         if ways:
             heading(card, "Preparations").pack(fill="x", pady=(16, 6))
@@ -444,6 +535,44 @@ class Kitchen:
             if fitting and len(others) > len(fitting):
                 link(card, "Fewer ‹" if self.every_substitute else f"All {len(others)} ›",
                      self.toggle_every_substitute).pack(anchor="w", pady=(8, 0))
+
+    def leaves(self, card, sound, row, column):
+        """What was measured of the dish as it leaves the ingredient's station, each measure with what the station
+        changed of it; or that it has not been listened to yet, with a way to have it listened to now."""
+        line = self.studio.ear.stations
+        index = [(r, c) for r, c, _ in sound.chain.blocks].index((row, column))
+        known = line.known(sound)
+        heading(card, "As it leaves").pack(fill="x", pady=(16, 6))
+        record = known[index]
+        after = larder.leaving(record)
+        if after is None:
+            if line.listening == (sound.id, index):
+                said = "Listening, silently…"
+            elif record is not None:
+                said = f"Could not be listened to: {record['failed']}"
+            elif line.asked == (sound.id, index):
+                said = "Listened to as soon as nothing plays."
+            else:
+                said = None
+            if said:
+                words(card, said, color=SUBTLE).pack(fill="x")
+            else:
+                link(card, "Listen now ›", lambda: (line.ask(sound, index), self.draw())).pack(anchor="w")
+            return
+        before = larder.GUITAR if index == 0 else larder.leaving(known[index - 1])
+        table = tk.Frame(card, bg=COUNTER)
+        table.pack(fill="x")
+        table.columnconfigure(0, minsize=120)
+        for place, (name, value) in enumerate((name, value) for name, value in after.items() if value is not None):
+            tk.Label(table, text=name, bg=COUNTER, fg=SUBTLE, font=(FONT, 9), anchor="w").grid(
+                row=place, column=0, sticky="w")
+            tk.Label(table, text=larder.figure(name, value), bg=COUNTER, fg=INK, font=(FONT, 9), anchor="e").grid(
+                row=place, column=1, sticky="e")
+            came = (before or {}).get(name)
+            moved = dict(larder.changed(before, after)).get(name) if came is not None else None
+            tk.Label(table, text=f"{larder.figure(name, moved)} here" if moved is not None else "", bg=COUNTER,
+                     fg=SIDE[self.studio.state.side], font=(FONT, 9), anchor="w").grid(
+                row=place, column=2, sticky="w", padx=(12, 0))
 
     def entry(self, card, title, below, action, *, opened=False, lit=None):
         """One thing listed on a card's page: its name, a line under it, and what a click on it does."""

@@ -175,7 +175,10 @@ once on request.
 0. **The line**, as the kitchen's centre: the chain as stations in order, the produce coming in at one end and
    the dish leaving at the pass; one note followed through it in slow motion, from what was measured at each
    station; any station stopped at and tasted. *Built on silent listening of the chain cut after each station,
-   done while the unit is free.*
+   done while the unit is free.* **Built:** the line has taken the course columns' place; each station shows
+   the measures as bars from the dry guitar's, with a tick where the dish came in, and the largest change it
+   made; its card lists them all (`lab/desk/stations.py`, `larder.MEASURES`). Not yet: tasting the dish at a
+   station, and the note drawn in slow motion.
 1. **The palate**, in place of the block-category courses: the dish as a shape in time (first bite, middle,
    finish) with its measured notes under each part, and the Shape knobs that act there; beside it the balance
    of the basic qualities, as one profile against the aim. *Built on measurements the app already makes.*

@@ -14,10 +14,11 @@ from unittest import mock
 from lab import knowledge
 from lab.kitchen import larder, screen
 from lab.sound import catalog, words
-from lab.sound.chain import Block, substituted
+from lab.desk.stations import FILE, Stations
+from lab.sound.chain import Block, stations, substituted
 from lab.sound.sounds import Sound
 
-from support import (DEFAULT_SIZE, DELAY, HIWATT, PLEXI, SMALLEST_SIZE, V30, DeskCase, chain, inside,
+from support import (DEFAULT_SIZE, DELAY, HIWATT, PLEXI, SMALLEST_SIZE, V30, DeskCase, StudioCase, chain, inside,
                      wide_children)
 
 COMPRESSOR = next(model.id for model in catalog.models() if model.category == "Compressor")
@@ -74,12 +75,90 @@ class LarderTest(unittest.TestCase):
         self.assertIn("GAIN 7", method[0][1])
         self.assertEqual(seasoned, [("Heat", .4), ("Richness", -.2)])
 
+    def test_the_line_cuts_the_chain_after_each_block_by_switching_off_the_ones_after(self):
+        dish = chain(PLEXI, V30, DELAY)
+        cuts = stations(dish)
+        self.assertEqual([block.model for _, _, block, _ in cuts], [PLEXI, V30, DELAY])
+        for index, (_, _, _, cut) in enumerate(cuts):
+            self.assertEqual([block.bypass for _, _, block in cut.blocks], [False] * (index + 1) + [True] * (2 - index))
+        self.assertEqual(cuts[-1][3].digest(), dish.digest())                  # the last is the dish itself
+        off = dish.with_block(0, 1, Block(V30, dish.block(0, 1).params, True))
+        cuts = stations(off)
+        self.assertEqual(cuts[0][3].digest(), cuts[1][3].digest())    # left out: it leaves as it came in
+
+    def test_what_a_station_did_is_named_for_what_was_measured_largest_first(self):
+        record = {"brightness_db": -4., "low_end_db": .5, "compression": .3, "probe": {"distortion_db": -20.,
+                                                                                         "late_energy_db": None}}
+        after = larder.leaving(record)
+        self.assertEqual(after, {"harmonics": -20., "highs": -4., "lows": .5, "compression": .3,
+                                 "after the note": None})
+        self.assertEqual([name for name, _ in larder.changed(larder.GUITAR, after)],
+                         ["harmonics", "compression", "highs"])       # 50 dB, then 3 and 2.7 times what is said
+        self.assertIsNone(larder.leaving({"failed": "Nothing came back."}))
+        self.assertEqual(larder.figure("harmonics", 50.), "+50 dB")
+        self.assertEqual(larder.figure("highs", -4.), "-4.0 dB")
+
     def test_preparations_are_named_once_each_with_settings(self):
         ways = larder.preparations(PLEXI)
         self.assertTrue(ways)
         names = [name.casefold() for name, _ in ways]
         self.assertEqual(len(names), len(set(names)))
         self.assertTrue(all(settings for _, settings in ways))
+
+
+class LineListeningTest(StudioCase):
+    """The line is listened to as any sound is, silently, while the unit is free, and only for the side walked."""
+
+    idle_seconds = 0
+
+    def hears(self):
+        """The cuts the unit was asked to listen to, by digest, while this lasts."""
+        asked = []
+        call = self.studio.host.call
+
+        def counting(name, *args, **options):
+            if name in ("hear", "hear_shaped"):
+                asked.append(args[0].digest())
+            return call(name, *args, **options)
+
+        patcher = mock.patch.object(self.studio.host, "call", counting)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return asked
+
+    def test_the_side_walked_is_listened_to_station_by_station_and_kept(self):
+        self.put_two()
+        line = self.studio.ear.stations
+        sound = self.studio.sound("b")
+        self.assertEqual(line.known(sound)[0], None)             # nothing walks the line unless asked to
+        line.walk = "b"
+        self.until(lambda: None not in line.known(self.studio.sound("b")), 60, "the line")
+        amp, cab = (larder.leaving(record) for record in line.known(self.studio.sound("b")))
+        self.assertGreater(amp["harmonics"], -40.)
+        self.assertTrue((self.folder / FILE).exists())
+        again = Stations(self.studio.ear)                       # the next start reads what was kept
+        self.assertEqual(again.known(self.studio.sound("b"))[0], line.known(self.studio.sound("b"))[0])
+
+    def test_after_a_change_only_the_stations_from_it_on_are_listened_to_again(self):
+        self.put_two()
+        line = self.studio.ear.stations
+        line.walk = "b"
+        self.until(lambda: None not in line.known(self.studio.sound("b")), 60, "the line")
+        asked = self.hears()
+        sound = self.studio.sound("b")
+        changed = sound.chain.with_block(0, 1, sound.chain.block(0, 1).set(0, .3))
+        self.studio.put("b", Sound("Hiwatt, another cab setting", changed, {"kind": "designed"}))
+        self.until(lambda: None not in line.known(self.studio.sound("b")), 60, "the line again")
+        self.settle()
+        cuts = [cut.digest() for _, _, _, cut in stations(changed)]
+        self.assertNotIn(cuts[0], asked)                       # the amp's cut is as it was
+        self.assertIn(cuts[1], asked)
+
+    def test_a_file_that_cannot_be_read_is_not_written_over(self):
+        (self.folder / FILE).write_text("{not json", encoding="utf-8")
+        line = Stations(self.studio.ear)
+        line.keep("a key", {"compression": 0.})
+        self.assertEqual((self.folder / FILE).read_text(encoding="utf-8"), "{not json")
 
 
 class KitchenTest(DeskCase):
@@ -111,7 +190,7 @@ class KitchenTest(DeskCase):
                 self.assertTrue(part.winfo_ismapped() and inside(part, self.root), (size, part))
         self.resize(DEFAULT_SIZE)
         self.studio.say("Something the studio says.")
-        self.assertEqual(kitchen.line.cget("text"), "Something the studio says.")
+        self.assertEqual(kitchen.status.cget("text"), "Something the studio says.")
         self.assertEqual(self.desk.kitchen_glyph.cget("fg"), "#c9b2ff")     # the symbol is lit
 
     def test_the_desk_comes_back_as_it_was_and_learning_and_the_kitchen_take_turns(self):
@@ -143,30 +222,58 @@ class KitchenTest(DeskCase):
         self.open()
         self.assertTrue(self.desk.kitchen_on)
 
-    def test_the_dish_is_the_chosen_plate_laid_out_by_course(self):
+    def test_the_dish_is_the_chosen_plate_on_the_line_from_the_guitar_in_the_chains_order(self):
         kitchen = self.cook()
         self.assertEqual(self.studio.state.side, "b")
-        texts = self.texts(kitchen.dish)
-        for word in ("Base", "Seasoning", "Garnish", "Brit Plexi 50 Normal", "Digital Delay (ST)"):
-            self.assertIn(word, texts)
+        names = [found.title.cget("text") for found in kitchen.stations]
+        self.assertEqual(names[1:], [catalog.model(model).name for model in (PLEXI, V30, DELAY)])
         kitchen.plates["a"][2].event_generate("<ButtonRelease-1>")
         self.pump()
         self.assertEqual(self.studio.state.side, "a")
-        self.assertIn("Watt D103 Normal", self.texts(kitchen.dish))
-        self.assertNotIn("Digital Delay (ST)", self.texts(kitchen.dish))
+        self.assertEqual([found.title.cget("text") for found in kitchen.stations][1:],
+                         [catalog.model(model).name for model in (HIWATT, V30)])
 
-    def test_the_three_courses_stand_side_by_side_and_an_empty_one_keeps_its_place(self):
+    def test_the_stations_keep_their_order_row_by_row_inside_the_dish_at_either_size(self):
+        many = chain(COMPRESSOR, PLEXI, V30, DELAY, PLEXI, V30, DELAY)
+        self.put("b", Sound("Long", many, {"kind": "designed"}))
         kitchen = self.cook()
         for size in (DEFAULT_SIZE, SMALLEST_SIZE):
             self.resize(size)
-            panels = [kitchen.courses[course] for course in larder.COURSES]
-            self.assertEqual(len({panel.winfo_rooty() for panel in panels}), 1, size)
-            lefts = [panel.winfo_rootx() for panel in panels]
-            self.assertEqual(lefts, sorted(lefts), size)
-            widths = [panel.winfo_width() for panel in panels]
-            self.assertLessEqual(max(widths) - min(widths), 1, size)        # the same, but for rounding
-            for name in kitchen.names:                  # every name inside its course
-                self.assertTrue(inside(name, name.master.master), (size, name.cget("text")))
+            places = [(found.winfo_rooty(), found.winfo_rootx()) for found in kitchen.stations]
+            self.assertEqual(places, sorted(places), size)                  # read like text: the chain's order
+            self.assertGreater(len({top for top, _ in places}), 1, size)    # eight do not fit on one row
+            for found in kitchen.stations:
+                self.assertTrue(inside(found, kitchen.dish_holder), (size, found.title.cget("text")))
+            widths = {found.winfo_width() for found in kitchen.stations}
+            self.assertLessEqual(max(widths) - min(widths), 1, size)
+
+    def test_a_station_not_listened_to_says_so_and_is_listened_to_at_once_when_asked(self):
+        kitchen = self.cook()
+        self.assertEqual(self.studio.ear.stations.walk, "b")
+        self.assertEqual(self.studio.ear.stations.known(self.studio.sound("b")), [None, None, None])
+        self.assertTrue(all(not found.note.cget("text") for found in kitchen.stations))
+        kitchen.pick(0, 0)
+        self.root.update()
+        listen = next(child for child in self.all_children(kitchen.card_place)
+                      if child.winfo_class() == "Label" and child.cget("text") == "Listen now ›")
+        listen.event_generate("<ButtonRelease-1>")
+        self.pump()                                     # the desk's own wait for quiet (here forever) is not waited
+        known = self.studio.ear.stations.known(self.studio.sound("b"))
+        self.assertIsNotNone(known[0])
+        self.assertGreater(larder.leaving(known[0])["harmonics"], -40.)     # the amp adds harmonics
+        texts = self.texts(kitchen.card_place)
+        self.assertIn("As it leaves", texts)
+        self.assertIn("harmonics", texts)
+        self.assertIn("harmonics", kitchen.stations[1].note.cget("text"))   # the change it made, on the line
+
+    def test_the_line_is_listened_to_only_while_the_kitchen_shows_it(self):
+        kitchen = self.cook()
+        self.assertEqual(self.studio.ear.stations.walk, "b")
+        self.desk.leave_kitchen()
+        self.pump()
+        self.assertIsNone(self.studio.ear.stations.walk)
+        self.assertIsNone(self.studio.ear.stations.next())
+        self.assertFalse(kitchen.on)
 
     def test_a_taste_shows_its_position_by_its_handle_and_says_it_with_the_desks_name_on_hover(self):
         from lab.desk.knob_track import KnobTrack

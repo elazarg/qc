@@ -585,6 +585,26 @@ def differences(current, wanted):
     return found
 
 
+def stations(chain):
+    """The chain as it leaves each of its blocks, in the chain's order: [(row, column, block, cut)], where `cut`
+    is the chain with every later block switched off. Listened to, the cuts follow the sound through the chain
+    one block at a time; the last is the chain itself.
+
+    A block switched off in a cut states nothing but its model: how it is set cannot be heard, so a change to a
+    later block leaves the earlier cuts as they were (the same digest), and a block already off leaves its cut
+    equal to the one before."""
+    found = chain.blocks
+    return [(row, column, block, _switched_off(chain, {(r, c) for r, c, _ in found[index + 1:]}))
+            for index, (row, column, block) in enumerate(found)]
+
+
+def _switched_off(chain, places):
+    for row, column, block in chain.blocks:
+        if (row, column) in places or block.bypass is True:
+            chain = chain.with_block(row, column, Block(block.model, bypass=True))
+    return chain
+
+
 INTERNAL = {0, 16, 17, 18}        # ports that join rows inside the preset, or nothing
 
 
