@@ -48,7 +48,9 @@ DRIVES = ("Guitar Overdrive", "Bass Overdrive")
 SKIP = {"MUTE TRIG", "OUTPUT"}                 # the amp's OUTPUT is the app's to set
 # A stock cab's own switches and pans for each microphone: not a design's to set (its `bypass` silences a
 # microphone, and both microphones share each name, so one value would go to both).
-CAB_INTERNAL = {"bypass", "phi", "GRID MODE", "PAN"}
+# A stock cab's parameters a design leaves alone. The microphones' LEVEL, one control for both, would only repeat
+# OUTPUT VOLUME.
+CAB_INTERNAL = {"bypass", "phi", "GRID MODE", "PAN", "LEVEL"}
 LEVEL_REACH = 6.                               # dB a design may move a clean level control from where the unit puts it
 # The aim, on the scales listening measures (lab/hearing/measure.py): distortion from test tones, brightness against
 # the dry guitar, and the tail that rings on after the playing stops.

@@ -12,6 +12,17 @@ unit (CorOS 4.1.1):
   addressed as the parameter after that one, at the number of values the
   unit holds, when it is assigned to scenes (verified on the unit with a
   delay switched off in one scene).
+
+How a stored value (0 to 1) becomes the number on the screen is one law for
+every parameter, `display = low + (high - low) * value ** (1 / skew)`, with
+`skew` from the catalog: a number, `LIN_SKEW` (1) or `LOG_SKEW` (0.3, the
+same power law, not a logarithmic sweep); a parameter without one is linear.
+Some ranges are names the firmware resolves (`NAMED`). Both were read off the
+unit's screen by pyquadcortex (docs/protocol.md section 14.1 and
+tests/test_scales.py there, CorOS 4.0.1); tests/test_lab_catalog.py holds
+those readings. The device library guesses a curve for ranges without a skew
+and leaves the named ranges unconverted, so this module does not use its
+conversion.
 """
 
 from dataclasses import dataclass
@@ -31,6 +42,16 @@ MIXER = 11000           # the mixer that joins two paths: LEVEL A 0, PAN A 1, LE
 IR_LOADER, IR_LOADER_STEREO = 29001, 29002
 CAPTURE_MODELS = (14000, 14001)
 LANE_VOLUME, LANE_MUTE = 0, 2   # parameters of a row's output control
+
+# Ranges the catalog spells as MIN_<name> / MAX_<name>, each read off the screen at several points.
+NAMED = {"MIXER_DB": (-40., 12.),           # lane VOLUME, mixer and splitter levels; 0 dB at 10/13
+         "EQ_DB": (-12., 12.),              # the block EQs' band gains
+         "CABSIM_DB": (-40., 6.),           # a cab's LEVEL
+         "FXLOOP_OUT_GAIN_DB": (-40., 0.),  # an FX loop's send: it cannot boost
+         "FXLOOP_IN_GAIN_DB": (-40., 12.),  # an FX loop's return
+         "TEMPO": (40., 240.),
+         "EQ_FREQ": (20., 20000.)}          # the splitters' crossover
+SKEWS = {"LIN_SKEW": 1., "LOG_SKEW": .3}
 
 
 @dataclass(frozen=True)
@@ -104,8 +125,8 @@ def model(model_id):
     layout = _layout(model_id)
     params = _catalog.lookup(layout)["params"] if layout else info["params"]
     return Model(int(model_id), info["name"], info["category"],
-                 tuple(Parameter(index, param["name"], param["type"], _number(param.get("min")),
-                                 _number(param.get("max")), _number(param.get("default")), param.get("units") or "")
+                 tuple(Parameter(index, param["name"], param["type"], _bound(param.get("min")),
+                                 _bound(param.get("max")), _number(param.get("default")), param.get("units") or "")
                        for index, param in enumerate(params)),
                  _plugins().get(int(model_id), 0))
 
@@ -115,14 +136,46 @@ def models():
     return [found for found in (model(model_id) for model_id in _catalog._catalog()) if found]
 
 
+def _bound(text):
+    """A parameter's end: a number, or one of the names the firmware resolves (`NAMED`)."""
+    found = _number(text)
+    if found is not None or not isinstance(text, str):
+        return found
+    end, _, name = text.partition("_")
+    if name in NAMED and end in ("MIN", "MAX"):
+        return NAMED[name][end == "MAX"]
+    return None
+
+
+def _scale(model_id, index):
+    """(low, high, skew) of a parameter, or None when the catalog gives it no numeric range."""
+    info = _catalog.lookup(_layout(model_id) or model_id)
+    if not info or not 0 <= index < len(info["params"]):
+        return None
+    param = info["params"][index]
+    low, high = _bound(param.get("min")), _bound(param.get("max"))
+    if low is None or high is None or high <= low:
+        return None
+    skew = SKEWS.get(param.get("skew"), _number(param.get("skew")))
+    return low, high, skew if skew and skew > 0 else 1.
+
+
 def to_norm(model_id, index, display):
-    """The value the unit stores for a display value."""
-    return float(_catalog.to_norm(_layout(model_id) or model_id, index, display))
+    """The value the unit stores for a display value: ((display - low) / (high - low)) ** skew."""
+    scale = _scale(model_id, index)
+    if scale is None:
+        return float(display)
+    low, high, skew = scale
+    return max(0., min(1., (float(display) - low) / (high - low))) ** skew
 
 
 def to_display(model_id, index, value):
-    """The display value for what the unit stores."""
-    return float(_catalog.to_display(_layout(model_id) or model_id, index, value))
+    """The display value for what the unit stores: low + (high - low) * value ** (1 / skew)."""
+    scale = _scale(model_id, index)
+    if scale is None:
+        return float(value)
+    low, high, skew = scale
+    return low + (high - low) * max(0., min(1., float(value))) ** (1 / skew)
 
 
 def defaults(model_id):
