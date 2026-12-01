@@ -147,6 +147,13 @@ def gear(model_id):
     return {"kind": found[0], **found[1]} if found else None
 
 
+def real(model_id):
+    """The gear a model is based on: the gear table's words, or else the unit's catalog's, or ""."""
+    found = gear(model_id) or {}
+    info = catalog.model(model_id)
+    return str(found.get("real") or (info.real if info else ""))
+
+
 def guitar_notes(name):
     lowered = (name or "").lower()
     for key, notes in table("gear").get("guitars", {}).items():

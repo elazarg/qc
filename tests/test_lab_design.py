@@ -8,6 +8,7 @@ import json
 import unittest
 from unittest import mock
 
+from lab import knowledge
 from lab.qc import assets
 from lab.sound import catalog, design
 from lab.qc.assets import Asset
@@ -731,6 +732,16 @@ class PointedAtTest(unittest.TestCase):
                              self.named("rectifier wall of sound"))
         self.assertLessEqual({"Plini Clean", "Plini Lead"}, self.named("plini"))
         self.assertIn("US DLX Vibrato", self.named("blues with a deluxe reverb"))
+
+    def test_any_model_is_found_by_the_real_gear_the_units_catalog_names(self):
+        wah = next(model for model in catalog.models() if model.real and knowledge.gear(model.id) is None
+                   and model.category == "Wah" and "Cry Baby" in model.real)
+        self.assertNotIn("Based on", wah.real)
+        self.assertNotIn("®", wah.real)
+        self.assertIn(wah.name, self.named("a cry baby wah into a plexi"))
+        self.assertIn(wah.real, design.card(wah.id)["about"])
+        self.assertIn("Legendary 87 (M)", self.named("an 1176 on a clean amp"))     # a compressor, not an amp
+        self.assertEqual(catalog.model(catalog.GAIN_BLOCK).real, "")    # a model with no gear behind it
 
     def test_a_name_made_of_common_words_is_matched_whole(self):
         self.assertIn("UK C30 TopBoost", self.named("something like The Edge"))

@@ -275,7 +275,7 @@ def _qc_models():
         if model.id in locked or model.category.startswith("Cabsim") and not model.is_stock_cab:
             continue
         entry = knowledge.gear(model.id) or {}
-        real = entry.get("real") or QC_SUPPLEMENT.get(model.id) or ""
+        real = entry.get("real") or QC_SUPPLEMENT.get(model.id) or model.real
         if model.category.startswith("Cabsim") and real:
             real = " ".join(filter(None, (real, entry.get("config"), entry.get("speaker"))))
         found.append((model.id, model.category, model.name, real))

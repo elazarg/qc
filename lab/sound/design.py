@@ -109,9 +109,12 @@ def named_in(text, kind):
     scored = {}
     for model in catalog.models():
         entry = knowledge.gear(model.id)
-        if not entry or entry["kind"] not in ("amp", "drive") or not usable(model.id, kind):
+        # The gear table's amps and drives, and any other model whose real gear is known.
+        real = knowledge.real(model.id)
+        if not (real or (entry and entry["kind"] in ("amp", "drive"))) or not usable(model.id, kind):
             continue
-        about = " ".join([model.name, str(entry.get("real", "")), str(entry.get("plugin", "")),
+        entry = entry or {}
+        about = " ".join([model.name, real, str(entry.get("plugin", "")),
                           " ".join(map(str, entry.get("known_for", []))), " ".join(map(str, entry.get("tags", [])))])
         hits = said & (_words(about) - COMMON)
         whole = [name for name in names if name in about.lower()]
@@ -120,7 +123,7 @@ def named_in(text, kind):
     ranked = sorted(scored, key=lambda model_id: (-scored[model_id], model_id))[:10]
     extra = []
     for model_id in ranked[:3]:
-        entry = knowledge.gear(model_id)
+        entry = knowledge.gear(model_id) or {}
         extra += [item["model"] for item in (entry.get("boosts") or [])[:2] if isinstance(item, dict)]
         extra += [item["model"] for item in (entry.get("cabs") or [])[:2] if isinstance(item, dict)]
     return [model_id for model_id in dict.fromkeys(ranked + extra) if usable(model_id, kind)]
@@ -288,9 +291,10 @@ def card(model_id):
              "controls": {name: [low, high] for name, (_, low, high, whole) in names.items() if not whole},
              "switches": {name: [int(low), int(high)] for name, (_, low, high, whole) in names.items() if whole}}
     entry = knowledge.gear(model_id)
-    if entry:
-        found["about"] = " ".join(filter(None, (entry.get("real"), entry.get("voice") or entry.get("signature")
-                                                or entry.get("character"))))[:300]
+    if entry or info.real:
+        entry = entry or {}
+        found["about"] = " ".join(filter(None, (knowledge.real(model_id), entry.get("voice")
+                                                or entry.get("signature") or entry.get("character"))))[:300]
         if entry.get("watch_out"):
             found["watch_out"] = entry["watch_out"]
         notes = {name: item.get("does") for name, item in (entry.get("controls") or {}).items() if item.get("does")}

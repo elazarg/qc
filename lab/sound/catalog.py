@@ -27,6 +27,7 @@ conversion.
 
 from dataclasses import dataclass
 from functools import lru_cache
+import re
 import xml.etree.ElementTree as ET
 
 from qc_mcp import catalog as _catalog
@@ -72,6 +73,7 @@ class Model:
     category: str
     params: tuple
     plugin: int        # the Neural DSP plugin whose licence it needs, 0 for none
+    real: str = ""     # the gear it is based on, as the unit's catalog says ("Klon Centaur"), or ""
 
     def index(self, name, nth=0):
         """The index of a parameter by name. Some models repeat a name, such as a cab's two microphones."""
@@ -128,7 +130,15 @@ def model(model_id):
                  tuple(Parameter(index, param["name"], param["type"], _bound(param.get("min")),
                                  _bound(param.get("max")), _number(param.get("default")), param.get("units") or "")
                        for index, param in enumerate(params)),
-                 _plugins().get(int(model_id), 0))
+                 _plugins().get(int(model_id), 0), _real(info.get("tm"), info["name"]))
+
+
+def _real(said, name):
+    """The catalog's trademark line as plain words: "Based on Marshall® JCM800®" is "Marshall JCM800". A line that
+    only repeats the model's name, or is an internal id, says nothing."""
+    text = re.sub(r"®|™|\(TM\)", "", said or "")
+    text = " ".join(re.sub(r"^\s*Based on\s+", "", text).split())
+    return "" if not text or text.casefold() == name.casefold() or " " not in text else text
 
 
 def models():

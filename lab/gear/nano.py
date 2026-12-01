@@ -216,7 +216,7 @@ def _nano_cab(cab_block):
     config = (entry.get("config") or cab_block.name.split()[0]).lower().replace("×", "x")
     if re.fullmatch(r"\d{3}", config):
         config = f"{config[0]}x{config[1:]}" if config[1:] != "10" or config[0] != "8" else "8x10"
-    words = set(re.findall(r"[a-z0-9]+", " ".join([entry.get("real", ""), entry.get("speaker", ""),
+    words = set(re.findall(r"[a-z0-9]+", " ".join([knowledge.real(cab_block.model), entry.get("speaker", ""),
                                                    cab_block.name]).lower()))
     best = None
     bass = cab_block.info.category.startswith("Cabsim Bass") if cab_block.info else False
@@ -229,7 +229,7 @@ def _nano_cab(cab_block):
             best = (score, name)
     if best is None or best[0] == 0:
         return None
-    return best[1], "nearest", f"nearest of the Nano's ten cabs to {entry.get('real') or cab_block.name}"
+    return best[1], "nearest", f"nearest of the Nano's ten cabs to {knowledge.real(cab_block.model) or cab_block.name}"
 
 
 @dataclass

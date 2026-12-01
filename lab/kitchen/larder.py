@@ -76,7 +76,7 @@ def about(model_id):
     """What the cookbook says of an ingredient: {"real": the gear it models, "says": its character in a line,
     "careful": what to watch out for}. Empty strings where nothing is known."""
     found = knowledge.gear(model_id) or {}
-    return {"real": str(found.get("real") or ""),
+    return {"real": knowledge.real(model_id),
             "says": str(found.get("voice") or found.get("signature") or found.get("character") or ""),
             "careful": " ".join(str(part) for part in (found.get("poor_at"), found.get("watch_out")) if part)}
 
