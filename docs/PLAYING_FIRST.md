@@ -118,8 +118,14 @@ takes tile A's place; the sound for the song picked is on the tile beside it, pl
   ends on scene A). Match levels measures each song in its first part and moves every scene of it together, so
   a solo keeps its lift over the verse.
 
-Not yet: a song deliberately louder or quieter than the rest (a solo spot); building the songs' sounds into the cache while idle, so that going
-through the set with the guitar is a recall each; a slot range of its own on the unit for each set; practising
+- **The set readied in the cache.** While the set is open, one sound is played and the guitar rests (the same wait
+  as listening), the songs' chosen sounds are built into the unit's cache one at a time, in the order the set
+  will reach them from the song picked (`Listening.ready_set`, `Engine.cache`), at most 24 of the 32 slots. Each
+  build is silent and the sound being played is recalled after it, Shape knobs as they were; the guitar coming
+  back stops a build, and it is tried again at the next rest. Going from song to song is then a recall. A song's
+  dot is full once its sound is ready, dimmed until then (named on hover).
+
+Not yet: a song deliberately louder or quieter than the rest (a solo spot); a slot range of its own on the unit for each set; practising
 through the set without the computer.
 - **Practising with the set.** Moving from song to song (and scene to scene) with the guitar in hand, without
   touching the computer: the unit's own footswitches, the cache, nothing borrowed meanwhile. *Later.*
