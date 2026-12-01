@@ -111,8 +111,14 @@ takes tile A's place; the sound for the song picked is on the tile beside it, pl
   never the amp), as a new version that becomes the song's. The button is dimmed while the songs are the ones
   matched last (its hover says at what loudness); a song whose sound changes since makes it active again.
 
-Not yet: a song deliberately louder or quieter than the rest (a solo spot); scenes per
-song from its parts (verse, chorus, solo); building the songs' sounds into the cache while idle, so that going
+- **Scenes per song.** A song of a set is one preset, its parts switched with the unit's scene footswitches. Its
+  ideas are asked for that way (designer.md, "stage"): each design is the whole song, its guitar parts named as
+  scenes in the order they come (two to four, such as Verse, Chorus, Solo), a lead lifted in clean level after the
+  amp. The song's line names its parts after its sound's name. Saved, the preset opens on its first part (a build
+  ends on scene A). Match levels measures each song in its first part and moves every scene of it together, so
+  a solo keeps its lift over the verse.
+
+Not yet: a song deliberately louder or quieter than the rest (a solo spot); building the songs' sounds into the cache while idle, so that going
 through the set with the guitar is a recall each; a slot range of its own on the unit for each set; practising
 through the set without the computer.
 - **Practising with the set.** Moving from song to song (and scene to scene) with the guitar in hand, without

@@ -133,7 +133,9 @@ class SetlistView:
         parts = [row, number, mark, words, title]
         sound = sets.sound_name(item)
         if sound:
-            under = tk.Label(words, text=sound, bg=bg, fg=SUBTLE, font=(FONT, 9), anchor="w")
+            # The sound, and its parts as the footswitches will hold them.
+            under = tk.Label(words, text="   ".join([sound, " · ".join(sets.parts(item))]).strip(), bg=bg,
+                             fg=SUBTLE, font=(FONT, 9), anchor="w", justify="left", wraplength=260)
             under.pack(fill="x")
             parts.append(under)
         cross = tk.Label(row, text=GLYPH["not this"], bg=bg, fg=DIM, font=icon_font(10), cursor="hand2", padx=4)

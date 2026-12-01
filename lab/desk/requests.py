@@ -135,11 +135,12 @@ class Requests:
         return studio.thinking.submit(work)
 
     def new_round(self, text, *, earlier=None, by="player", after=None, saying=None, then=None, missed=None,
-                  quiet=False):
+                  quiet=False, stage=False):
         """Three designs for `text`. `after` is the round these follow, whose designs and what was heard of them
         (`earlier`) inform these. `saying` is the working line, when it is not the usual one. `then(round)` follows
         a round kept, and `missed(error)` a request that failed. The app's own rounds, and the player's asked for
-        `quiet` (a song added to a set), are kept without being put on show."""
+        `quiet` (a song added to a set), are kept without being put on show. `stage`: each design is a whole song
+        of a set, its parts as scenes."""
         studio = self.studio
         quietly = by == "app" or quiet
         stop = self.signal(quietly)
@@ -148,7 +149,8 @@ class Requests:
             studio.begin(stop, saying or f"“{text[:60]}”…")
         future = self.design(design.round_of_three, studio.assistant, text, studio._instrument(), earlier=earlier,
                               by=by, cancel=stop, assets_known=studio._assets(),
-                              listening=None if quietly else studio._listening())
+                              listening=None if quietly else studio._listening(),
+                              **({"stage": True} if stage else {}))
         revision = studio.state.revision
         if after:
             self.preparing = after

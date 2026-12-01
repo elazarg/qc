@@ -207,7 +207,13 @@ class Gallery:
 
     def setlist(self):
         studio, sets = self.studio, self.studio.sets
-        studio.assistant.run = lambda *args, **options: a_round()
+
+        def staged(*args, **options):            # a song's ideas come with its parts as scenes
+            found = a_round()
+            found["designs"][0]["scenes"] = ["Intro", "Verse", "Solo"]
+            return found
+
+        studio.assistant.run = staged
         if self.desk.panel:
             self.desk.toggle(self.desk.panel)           # the set as it is worked on: no panel beside it
 

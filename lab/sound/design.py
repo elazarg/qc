@@ -872,8 +872,9 @@ def played_on(instrument, setting=None, guitar=None):
 
 
 def round_of_three(assistant, text, instrument, *, earlier=None, by="player", cancel=None, assets_known=None,
-                   guitar=None, setting=None, listening=None, engineering=None, references=None):
-    """An aim and up to three sounds that reach it by different routes.
+                   guitar=None, setting=None, listening=None, engineering=None, references=None, stage=False):
+    """An aim and up to three sounds that reach it by different routes. `stage`: the request is a song of a set,
+    and each design is the whole song in one preset, its parts as scenes (designer.md, "stage").
 
     `listening` (`lab.player.listening.prior`) says what guitar music the player listens to most; the assistant uses
     it only for requests that name no artist, song or sound (designer.md, "listening").
@@ -891,7 +892,8 @@ def round_of_three(assistant, text, instrument, *, earlier=None, by="player", ca
     detailed = list(dict.fromkeys([*offered(text, kind), *(model for model in layers.MODELS if model in models),
                                   *list(irs)[:8]]))
     names = ("task", "chain", craft_for(kind), "guitar_setup", *(("input",) if guitar else ()), "soundcheck",
-             *(("listening",) if listening else ()), "scenes", "paths", "budget", "round", "song")
+             *(("listening",) if listening else ()), "scenes", "paths", "budget", "round", "song",
+             *(("stage",) if stage else ()))
     prompt = sections(*names) + "\n\n" + json.dumps(
         facts(text, instrument, earlier=earlier, models=detailed, eligible=inventory(), irs=irs, guitar=guitar,
               listening=listening, engineering=engineering, references=references),

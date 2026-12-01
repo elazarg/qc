@@ -5,10 +5,12 @@ the tile; the set is saved to the unit in its order, numbered; and the set is a 
 import sys as _sys, pathlib as _pathlib; _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
 import isolated  # noqa: E402,F401  (a data folder of its own; no way to the real unit, driver or Codex)
 import hidden_tk  # noqa: E402,F401  (keeps every window off the screen)
+from dataclasses import replace
 import json
 import unittest
 
 from lab.desk.setlists import FILE, Setlists
+from lab.sound import design
 from lab.sound.sounds import Sound
 
 from gallery import a_round
@@ -35,6 +37,24 @@ class SetlistTest(StudioCase):
         self.assertEqual([sets.status(item) for item in items], ["ideas", "ideas"])
         self.assertEqual(len(asked), 2)
         self.assertEqual(self.studio.state.b, b)                       # nothing taken over
+
+    def test_a_songs_ideas_are_each_the_whole_song_in_one_preset_its_parts_as_scenes(self):
+        asked = []
+        self.studio.assistant.run = lambda prompt, *args, **options: (asked.append(prompt), a_round())[1]
+        self.studio.sets.add("Comfortably Numb")
+        self.settle()
+        self.studio.asking.new_round("a warm clean sound")         # asked on the desk: one sound, as before
+        self.settle()
+        self.assertIn(design.sections("stage"), asked[0])
+        self.assertNotIn(design.sections("stage"), asked[1])
+
+    def test_a_songs_line_names_its_parts_in_the_order_the_footswitches_hold_them(self):
+        sound = Sound("Numb", replace(chain(PLEXI, V30), labels=("Verse", "Chorus", "", "Solo")),
+                      {"kind": "designed"})
+        self.studio.store.save(sound)
+        item = {"request": "Comfortably Numb", "round": None, "sound": sound.id}
+        self.assertEqual(self.studio.sets.parts(item), ["Verse", "Chorus", "Solo"])
+        self.assertEqual(self.studio.sets.parts({**item, "sound": None}), [])
 
     def test_a_song_picked_shows_its_ideas_and_the_sound_chosen_is_kept_for_it(self):
         self.answering()
@@ -126,6 +146,22 @@ class SetLevelsTest(StudioCase):
             self.assertEqual(new.parent, old.id)                        # a new version of the song's sound
             self.assertEqual(new.chain.block(0, 0), old.chain.block(0, 0))
         self.assertIn("LUFS", self.studio.state.status)
+
+    def test_a_song_is_matched_by_its_first_part_and_its_solo_keeps_its_lift(self):
+        from lab.tools.common import heard_chain
+        from lab.tools.levels import with_trim
+
+        lifted, _ = with_trim(replace(chain(V30, gain_db=-6.), labels=("Verse", "Solo")), 3., scene=1)
+        sets = self.choose(lifted, chain(V30))
+        sets.match_levels()
+        self.settle(60)
+        song = self.studio.store.sound(sets.current()["items"][0]["sound"])
+        readings = self.host.call("lab.tools.levels.measure_sounds",
+                                  {"verse": heard_chain(song), "solo": heard_chain(song),
+                                   "other": heard_chain(self.studio.store.sound(sets.current()["items"][1]["sound"]))},
+                                  self.studio.phrase[1], {"verse": 0, "solo": 1}).result(60)
+        self.assertLess(abs(readings["verse"]["lufs"] - readings["other"]["lufs"]), 1.)
+        self.assertAlmostEqual(readings["solo"]["lufs"] - readings["verse"]["lufs"], 3., delta=.5)
 
     def test_a_song_whose_sound_changed_since_is_no_longer_matched(self):
         sets = self.choose(chain(V30, gain_db=-6.), chain(V30))

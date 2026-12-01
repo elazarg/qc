@@ -84,6 +84,10 @@ Compare architectures as well as gear. Unless the request calls for a stripped-d
 
 song says which song the request is for, as you understand it: its artist, its title, and the part of it (rhythm, lead, solo, clean, intro, riff... in one or two words; empty for the song's main guitar sound). A request for a song need not say so ("Comfortably Numb, the second solo" is one). Leave all three empty when the request is not for a particular song, such as a style, a player's general sound or a quality.
 
+## stage
+
+This song is one of a set the player will play live, one preset per song, switching its parts with the unit's scene footswitches. Each design is the whole song in one preset: name its guitar parts as scenes in the order they first come in the song (two to four, such as Verse, Chorus, Solo), each a distinct, playable voice as the scenes section describes. Use the song's own names for its parts, at most twelve letters each. Leave the scenes empty only when the guitar keeps one sound through the whole song, and leave the part in song empty: the design is for the whole song.
+
 ## repair
 
 Your previous reply could not be used, for the reasons in problems. Return the same answer with those problems corrected and nothing else changed.

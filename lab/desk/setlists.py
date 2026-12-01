@@ -144,6 +144,17 @@ class Setlists:
         except (OSError, ValueError):
             return ""
 
+    def parts(self, item):
+        """The names of the scenes of the song's sound, in their order: its parts, switched on the unit's
+        footswitches. Empty for a sound of one scene, or a song without a sound."""
+        try:
+            chain = self.studio.store.sound(item["sound"]).chain if item.get("sound") else None
+        except (OSError, ValueError):
+            return []
+        if chain is None:
+            return []
+        return [label.strip() for label in chain.labels[:chain.scenes] if label.strip()]
+
     def pick(self, index):
         """The song's sound on the tile: the one chosen for it, or else the first of its ideas. One whose asking
         failed is asked for again."""
@@ -207,8 +218,9 @@ class Setlists:
             self.studio._set()
             self.next()
 
-        # The player asked by adding the song: the call is theirs, answered without taking over the tile.
-        self.studio.asking.new_round(request, quiet=True, then=arrived, missed=missed)
+        # The player asked by adding the song: the call is theirs, answered without taking over the tile. Each
+        # idea is the whole song in one preset, its parts as scenes.
+        self.studio.asking.new_round(request, quiet=True, stage=True, then=arrived, missed=missed)
 
     # ---- levels across the set ----
 
