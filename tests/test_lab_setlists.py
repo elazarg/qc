@@ -14,7 +14,7 @@ from lab.sound import design
 from lab.sound.sounds import Sound
 
 from gallery import a_round
-from support import DEFAULT_SIZE, HIWATT, PLEXI, SMALLEST_SIZE, V30, DeskCase, StudioCase, chain, inside
+from support import DEFAULT_SIZE, GREENBACK, HIWATT, PLEXI, SMALLEST_SIZE, V30, DeskCase, StudioCase, chain, inside
 
 
 class SetlistTest(StudioCase):
@@ -177,6 +177,40 @@ class SetLevelsTest(StudioCase):
         sets = self.choose(chain(V30))
         sets.match_levels()
         self.assertIn("two songs or more", self.studio.state.status)
+
+
+class SetReadyTest(StudioCase):
+    idle_seconds = 0
+
+    def test_the_songs_are_built_into_the_cache_while_the_guitar_rests_and_going_to_one_is_a_recall(self):
+        sets = self.studio.sets
+        for name, models in (("One", (PLEXI, V30)), ("Two", (HIWATT, V30)), ("Three", (HIWATT, GREENBACK))):
+            sound = Sound(name, chain(*models), {"kind": "designed"})
+            self.studio.store.save(sound)
+            sets.current()["items"].append({"request": name, "round": None, "sound": sound.id})
+        self.studio.setlist(True)
+        sets.pick(0)
+        self.until(lambda: all(sets.is_ready(item) for item in sets.current()["items"]), 60, "the set readied")
+        presented = []
+        call = self.host.call
+
+        def watched(name, *args, **options):
+            future = call(name, *args, **options)
+            if name == "present":
+                future.add_done_callback(lambda done: presented.append(done.result()))
+            return future
+
+        self.host.call = watched
+        sets.pick(2)
+        self.until(lambda: presented, 30, "the song put up")
+        self.assertEqual(presented, ["recall"])
+
+    def test_nothing_is_readied_while_the_set_is_closed(self):
+        sound = Sound("One", chain(PLEXI, V30), {"kind": "designed"})
+        self.studio.store.save(sound)
+        self.studio.sets.current()["items"].append({"request": "One", "round": None, "sound": sound.id})
+        self.settle()
+        self.assertFalse(self.studio.sets.ready)
 
 
 class SetlistDeskTest(DeskCase):

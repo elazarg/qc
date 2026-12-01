@@ -107,7 +107,7 @@ def _serve(commands, replies, stop, stopped_before, simulated, folder, physical_
             if options.pop("_progress", False):
                 options = {**options, "progress": lambda value, ticket=ticket: replies.put((ticket, "progress", value))}
             try:
-                if name in ("show", "present", "hear", "hear_shaped", "record"):
+                if name in ("show", "present", "cache", "hear", "hear_shaped", "record"):
                     options = {**options, "stop": stop}
                 if name == "record":                # `Host.enough` ends this take and keeps it
                     enough.clear()

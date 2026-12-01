@@ -26,6 +26,7 @@ from lab.sound.sounds import write_whole
 
 FILE = "setlists.json"
 NAME_LENGTH = 24            # a preset's name on the unit
+READIED = 24                # songs readied in the unit's cache at most, of its 32 slots
 
 
 class Setlists:
@@ -38,6 +39,7 @@ class Setlists:
         self.chosen = None          # the index of the song picked in the set open
         self.saving = None          # the songs still to save, while the set is being saved
         self.missing = 0            # songs of the set being saved that have no sound chosen
+        self.ready = set()          # ids of sounds the unit's cache holds, as the engine said
         try:
             found = json.loads(self.path.read_text(encoding="utf-8"))
             self.data = found if isinstance(found, dict) and isinstance(found.get("sets"), list) else None
@@ -143,6 +145,25 @@ class Setlists:
             return self.studio.store.sound(item["sound"]).name if item.get("sound") else ""
         except (OSError, ValueError):
             return ""
+
+    def ahead(self):
+        """The songs' chosen sounds in the order the set will reach them: from the song picked (or the first) to
+        the end, then the ones before it; at most `READIED`, so that they leave the cache room for what is tried."""
+        items = self.current()["items"]
+        start = self.chosen if self.chosen is not None and self.chosen < len(items) else 0
+        found = []
+        for item in items[start:] + items[:start]:
+            try:
+                sound = self.studio.store.sound(item["sound"]) if item.get("sound") else None
+            except (OSError, ValueError):
+                sound = None
+            if sound is not None and sound.id not in {other.id for other in found}:
+                found.append(sound)
+        return found[:READIED]
+
+    def is_ready(self, item):
+        """Whether the song's sound is in the unit's cache, a recall away (as far as the desk has been told)."""
+        return bool(item.get("sound")) and item["sound"] in self.ready
 
     def parts(self, item):
         """The names of the scenes of the song's sound, in their order: its parts, switched on the unit's

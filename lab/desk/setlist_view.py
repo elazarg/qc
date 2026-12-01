@@ -83,7 +83,7 @@ class SetlistView:
         found = sets.current()
         on_show = studio.sound(studio.state.side)
         key = (found["name"], tuple(sets.names()), sets.chosen, on_show and on_show.id, sets.asking,
-               tuple((item["request"], item.get("round"), item.get("sound"), sets.status(item))
+               tuple((item["request"], item.get("round"), item.get("sound"), sets.status(item), sets.is_ready(item))
                      for item in found["items"]), sets.saving is not None, sets.matched(),
                "set levels" in studio.doing)
         if key == self.key:
@@ -122,6 +122,12 @@ class SetlistView:
         number = tk.Label(row, text=str(index + 1), bg=bg, fg=SUBTLE, font=(FONT, 9), width=2, anchor="e")
         number.pack(side="left", anchor="n")
         glyph, color, said = MARKS[status]
+        if status in ("chosen", "saved"):
+            # Full once the sound is in the unit's cache (switching to it is a recall), dimmed until then.
+            if sets.is_ready(item):
+                said += "; ready on the unit, a recall away"
+            else:
+                color, said = mix(color, bg, .55), said + "; readied on the unit while the guitar rests"
         mark = tk.Label(row, text=glyph, bg=bg, fg=color, font=(FONT, 10), width=2)
         mark.pack(side="left", anchor="n")
         named(mark, said)

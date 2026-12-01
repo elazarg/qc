@@ -206,7 +206,8 @@ class Listening:
             if self.check_shaping(now):
                 return
         on_show = (studio.state.a, studio.state.b, studio.state.round, studio.phrase_key(), studio.state.scene,
-                   studio.state.compare, self.stations.on_show())
+                   studio.state.compare, self.stations.on_show(),
+                   studio.state.setlist and tuple(item.get("sound") for item in studio.sets.current()["items"]))
         waited = idle or self.stations.asked is not None
         if not waited or self.settled == on_show:
             return
@@ -218,7 +219,7 @@ class Listening:
             self.listen(sound)
         elif station is not None:
             self.stations.listen(*station)
-        elif self.keep():
+        elif self.keep() or self.ready_set():
             pass
         elif self.borrowed:
             self.borrowed = False
@@ -240,6 +241,33 @@ class Listening:
         self.kept.add(chain.digest())
         studio.later(studio.host.call("keep"), lambda stored: None, lambda error: None, doing="keep")
         return True
+
+    def ready_set(self):
+        """With the set open and one sound played, build the next song's sound not yet cached into the unit's cache
+        (`Engine.cache`), in the order the set will reach them: going through the set with the guitar is then a
+        recall each. One at a time, each asked for once. True when one was asked for now."""
+        studio = self.studio
+        if not studio.state.setlist or studio.state.compare or studio.state.shown != "single":
+            return False
+        sets = studio.sets
+        for sound in sets.ahead():
+            chain = studio._audition(sound, None)[0][0]
+            if sound.id in sets.ready or ("set", chain.digest()) in self.kept:
+                continue
+            self.kept.add(("set", chain.digest()))
+
+            def done(cached, sound=sound):
+                if cached:
+                    sets.ready.add(sound.id)
+                    studio._set()
+
+            def missed(error, key=("set", chain.digest())):
+                if getattr(error, "kind", "") in ("Stopped", "Played"):
+                    self.kept.discard(key)      # the guitar came back first: tried again at the next rest
+
+            studio.later(studio.host.call("cache", chain), done, missed, doing="cache")
+            return True
+        return False
 
     def look_first(self):
         """Before the unit is borrowed to listen: ask what it is on. When the player has chosen a preset of their

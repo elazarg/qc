@@ -76,6 +76,36 @@ class PresentTest(EngineCase):
         self.assertEqual(self.engine.mode, "guitar")                     # and the guitar goes on through each
         self.assertNotEqual(self.unit.read().rows[0].inlet, 0)
 
+    def test_a_sound_not_on_show_is_built_into_the_cache_and_the_one_played_comes_back_as_it_was(self):
+        played, song = chain(PLEXI, V30, **{str(PLEXI): {"GAIN": 5}}), chain(HIWATT, GREENBACK)
+        self.engine.present("b", played)
+        self.engine.play("b", "guitar")
+        self.assertTrue(self.engine.cache(song))
+        self.assertIsNotNone(self.slots.cached(song.digest()))
+        self.assertIsNotNone(self.slots.cached(played.digest()))         # stored on the way out
+        held = self.unit.read()
+        self.assertAlmostEqual(held.block(0, 0).display(gain(PLEXI)), 5, places=2)    # back on the one played
+        self.assertNotEqual(held.rows[0].inlet, 0)                       # and the guitar goes in again
+        self.assertEqual(self.engine.mode, "guitar")
+        self.device.log.clear()
+        self.assertTrue(self.engine.cache(song))                         # already there: nothing done
+        self.assertEqual(self.device.log, [])
+        self.assertEqual(self.engine.present("a", song), "recall")
+
+    def test_a_stopped_build_still_brings_back_the_sound_played(self):
+        import threading
+
+        from lab.qc.unit import Stopped
+
+        played = chain(PLEXI, V30)
+        self.engine.present("b", played)
+        stop = threading.Event()
+        stop.set()
+        with self.assertRaises(Stopped):
+            self.engine.cache(chain(HIWATT, GREENBACK), stop=stop)
+        self.assertIsNone(self.slots.cached(chain(HIWATT, GREENBACK).digest()))
+        self.assertEqual(self.unit.read().block(0, 0).model, PLEXI)
+
     def test_the_phrase_playing_is_never_interrupted_to_store(self):
         self.engine.present("b", chain(PLEXI, V30))
         self.engine.play("b", "phrase", phrase())

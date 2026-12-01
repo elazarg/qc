@@ -244,6 +244,32 @@ class Engine:
                 self.turn(side, *self.wanted[side])
         return True
 
+    def cache(self, chain, *, stop=None):
+        """Build a sound that is not on show into a cache slot, so that putting it up later is a recall (the songs of
+        a set, docs/PLAYING_FIRST.md). The sound being played is stored first if it is not cached, and recalled
+        after, as `keep` leaves it; a stop ends the build and still brings it back. Only while one sound is played
+        alone, never while the phrase plays. Returns whether the sound is in the cache now."""
+        if self.slots.cached(chain.digest()) is not None:
+            return True
+        presented = self.present_chain if self._presenting() else None
+        if not self.single or self.mode in PHRASE_MODES:
+            return False
+        if chain == presented:
+            self.keep()                         # the sound being played: stored where it is
+            return self.slots.cached(chain.digest()) is not None
+        side = self.on_unit
+        if presented is not None:
+            self._store_present()
+        try:
+            self.rig.build(chain, stop=stop)
+        finally:
+            if presented is not None:
+                self.shown = None               # the unit is on the new slot: the sound comes back by a recall
+                self.present(side, presented)
+                if self.wanted[side] is not None and self.wanted[side][0]:
+                    self.turn(side, *self.wanted[side])      # its Shape knobs, as they were
+        return True
+
     def _store_present(self):
         """Store the sound on the unit into a cache slot when it is not cached, its inputs disconnected. The unit is
         left on that slot, silent. Returns whether it stored."""
