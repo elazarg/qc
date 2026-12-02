@@ -294,12 +294,22 @@ class Engine:
         return True
 
     def _own_db(self, side, row):
-        """A row's own output gain in the sound as the unit holds it, in dB (0 when the sound leaves it unset)."""
+        """A row's own output gain in the sound as the unit holds it, in dB (0 when the sound leaves it unset);
+        eight of them when it differs by scene."""
         base = self.bases.get(side)
         if base is None or row >= len(base.rows):
             return 0.
         value = dict(base.rows[row].output).get(VOLUME)
+        if isinstance(value, tuple):
+            return tuple(leveling.db_of(item) for item in value)
         return leveling.db_of(value) if isinstance(value, (int, float)) else 0.
+
+    def _level(self, side, row):
+        """A row's output volume while the side is heard: its own, by scene where it differs, plus the side's."""
+        own = self._own_db(side, row)
+        if isinstance(own, tuple):
+            return tuple(leveling.norm_of(db + self.levels[side]) for db in own)
+        return leveling.norm_of(own + self.levels[side])
 
     def _own_mute(self, side, row):
         """A row's own mute in the sound as the unit holds it: a lane its author muted stays muted when heard."""
@@ -353,7 +363,7 @@ class Engine:
             wanted = held.with_routes(routed(self.sides[side], port, MULTI_OUT).routes)
             for r, row in enumerate(wanted.rows):
                 if row.outlet not in (0, 16, 17, 18):
-                    level = leveling.norm_of(self._own_db(side, r) + self.levels[side])
+                    level = self._level(side, r)
                     wanted = wanted.with_row(r, replace(row, output=tuple({**dict(row.output), VOLUME: level,
                                                                            MUTE: self._own_mute(side, r)}.items())))
             self.connected = True             # from the first route set, until `quiet`
@@ -379,7 +389,7 @@ class Engine:
                 row = wanted.rows[first + offset]
                 output = dict(row.output)
                 if outlet not in INTERNAL:
-                    level = leveling.norm_of(self._own_db(name, offset) + self.levels[name])
+                    level = self._level(name, offset)
                     output.update({VOLUME: level, MUTE: self._own_mute(name, offset) if on else 1.})
                 wanted = wanted.with_row(first + offset, replace(row, inlet=inlet, outlet=outlet,
                                                                  output=tuple(output.items())))
@@ -538,8 +548,8 @@ class Engine:
         self.peak_limits[side] = peak_limit
         played = self.listening(db) if self.listening else db
         base = self.bases.get(side)
-        loudest = max((self._own_db(side, r) for r, row in enumerate(base.rows) if row.outlet not in INTERNAL),
-                      default=0.) if base else 0.
+        owns = [self._own_db(side, r) for r, row in enumerate(base.rows) if row.outlet not in INTERNAL] if base else []
+        loudest = max((db for own in owns for db in (own if isinstance(own, tuple) else (own,))), default=0.)
         ceiling = CEILING_DB - round(loudest, 4)
         if peak_limit is not None:
             ceiling = min(ceiling, peak_limit)

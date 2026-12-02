@@ -106,6 +106,25 @@ class PresentTest(EngineCase):
         self.assertIsNone(self.slots.cached(chain(HIWATT, GREENBACK).digest()))
         self.assertEqual(self.unit.read().block(0, 0).model, PLEXI)
 
+    def test_a_sound_whose_output_volume_differs_by_scene_is_built_and_played_with_each_scene_at_its_own_level(self):
+        from dataclasses import replace
+
+        from qc_mcp import leveling
+
+        own = (0., 0., -4., 2., 0., 0., 0., 0.)
+        base = chain(PLEXI, V30)
+        row = base.rows[0]
+        sound = base.with_row(0, replace(row, output=tuple({**dict(row.output),
+                                                            catalog.LANE_VOLUME: tuple(map(leveling.norm_of, own))}
+                                                           .items())))
+        self.assertEqual(self.engine.present("b", sound), "build")
+        self.engine.play("b", "guitar")
+        held = dict(self.unit.read().rows[0].output)[catalog.LANE_VOLUME]
+        self.assertIsInstance(held, tuple)
+        played = [leveling.db_of(value) for value in held]
+        for scene in range(8):
+            self.assertAlmostEqual(played[scene] - played[0], own[scene], places=1)
+
     def test_the_phrase_playing_is_never_interrupted_to_store(self):
         self.engine.present("b", chain(PLEXI, V30))
         self.engine.play("b", "phrase", phrase())

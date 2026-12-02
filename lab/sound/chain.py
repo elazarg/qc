@@ -521,14 +521,36 @@ def plan_performance(current, wanted):
     return ops
 
 
-def plan_levels(current, wanted):
-    """Row output controls, set before anything is connected."""
-    ops = []
+def plan_levels(current, wanted, *, resting_scene=0):
+    """Row output controls, set before anything is connected.
+
+    A control that differs by scene is assigned to scenes first, then written scene by scene, and the unit is left
+    on `resting_scene`. A plain value goes to a control the unit holds by scene in every scene: a plain write would
+    land on the selected scene only."""
+    shared, assign, per_scene = [], [], {scene: [] for scene in range(SCENES)}
     for r, (now, want) in enumerate(zip(current.rows, wanted.rows)):
         have = dict(now.output)
         for index, value in want.output:
-            if index not in have or not same(have[index], value):
-                ops.append(Op("lane", (r, "output_control", index, value)))
+            if isinstance(value, tuple) and all(same(item, value[0]) for item in value):
+                value = value[0]
+            before = have.get(index)
+            if before is not None and same(before, value) and (isinstance(before, tuple) or not isinstance(value, tuple)):
+                continue
+            if isinstance(value, tuple) or isinstance(before, tuple):
+                if not isinstance(before, tuple):
+                    assign.append(Op("lane_assign", (r, "output_control", index)))
+                for scene in range(SCENES):
+                    if not isinstance(before, tuple) or not same(before[scene], in_scene(value, scene)):
+                        per_scene[scene].append(Op("lane", (r, "output_control", index, in_scene(value, scene))))
+            else:
+                shared.append(Op("lane", (r, "output_control", index, value)))
+    ops = shared + assign
+    if any(per_scene.values()):
+        order = [scene for scene in range(SCENES) if scene != resting_scene] + [resting_scene]
+        for scene in order:
+            if per_scene[scene] or scene == resting_scene:
+                ops.append(Op("scene", (scene,)))
+                ops.extend(per_scene[scene])
     return ops
 
 

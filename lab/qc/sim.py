@@ -267,7 +267,17 @@ class SimUnit:
 
     def set_lane_param(self, row, field, index, value, column=0):
         self._write("lane", row, field, index, value)
-        getattr(self.working.chains[row], field)[0].params[index].param_values[0].float_value = float(value)
+        for entry in self._targets(getattr(self.working.chains[row], field)[0].params[index]):
+            entry.float_value = float(value)
+
+    def assign_lane_to_scenes(self, row, field, index):
+        self._write("lane_assign", row, field, index)
+        parameter = getattr(self.working.chains[row], field)[0].params[index]
+        if not parameter.scene_mode:
+            parameter.scene_mode = True
+            first = parameter.param_values[0].float_value
+            while len(parameter.param_values) < SCENES:
+                parameter.param_values.add().float_value = first
 
     def set_routing(self, row, in_portid=None, out_portid=None):
         self._write("route", row, in_portid, out_portid)
@@ -348,7 +358,7 @@ class SimAudio:
             else:
                 sound = self.process(lane, signal, range(COLUMNS))
             if control:
-                volume = control[catalog.LANE_VOLUME].param_values[0].float_value
+                volume = self.unit._targets(control[catalog.LANE_VOLUME])[0].float_value
                 sound *= 10 ** (leveling.db_of(volume) / 20)
             out += sound
         out = np.concatenate([np.zeros(self.LATENCY), out])[:len(signal)]

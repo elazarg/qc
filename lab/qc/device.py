@@ -110,6 +110,22 @@ class Device:
         message.preset.stomp_is_momentary[switch] = enabled
         self._qc.send("Grid", message)
 
+    def assign_lane_to_scenes(self, row, field, index):
+        """Make a row's lane control (its output volume, say) differ by scene: the param carries only
+        scene_mode, as for a block's. Each scene then holds its own value, written while that scene is selected."""
+        from qc_mcp import protocol
+
+        message = protocol.message_class("Grid")(action=protocol.ACTION["UPDATE"],
+                                                 request_id=self._qc.next_request_id())
+        lane = message.preset.chains.add()
+        lane.row = row
+        control = getattr(lane, field).add()
+        control.column = 0
+        param = control.params.add()
+        param.index = index
+        param.scene_mode = True
+        self._qc.send("Grid", message)
+
 @contextmanager
 def connect(*, write=False, exclusive=False, opener=_library, editor=editor_running):
     """The unit, open, as the object `unit.Unit` drives. Closed when the block ends.

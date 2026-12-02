@@ -63,8 +63,11 @@ def bounded(chain):
     rows = []
     for row in chain.rows:
         output = dict(row.output)
-        if catalog.LANE_VOLUME in output and not isinstance(output[catalog.LANE_VOLUME], tuple):
-            output[catalog.LANE_VOLUME] = min(output[catalog.LANE_VOLUME], top)
+        value = output.get(catalog.LANE_VOLUME)
+        if isinstance(value, tuple):
+            output[catalog.LANE_VOLUME] = tuple(min(item, top) for item in value)
+        elif value is not None:
+            output[catalog.LANE_VOLUME] = min(value, top)
         rows.append(replace(row, output=tuple(output.items())))
     return replace(chain, rows=tuple(rows))
 
@@ -212,6 +215,8 @@ class Unit:
             if field == "output_control" and index == catalog.LANE_VOLUME:
                 value = min(value, leveling.norm_of(CEILING_DB))
             device.set_lane_param(row, field, index, value)
+        elif kind == "lane_assign":
+            device.assign_lane_to_scenes(*args)
         elif kind == "label":
             device.set_scene_label(*args)
         elif kind == "scene":
@@ -275,12 +280,14 @@ class Unit:
             except Mismatch:
                 current = self.read()
         levels = plan_levels(current, wanted)
+        if any(op.kind == "scene" for op in levels):
+            levels = plan_levels(current, wanted, resting_scene=self.scene())   # the player stays on their scene
         self.run(levels, stop)
         routes = plan_routes(current, wanted)
         # Every row's level must be on the unit before any input is connected: a level the unit did not take
         # would play the sound at whatever the preset holds. A mute needs no such check: one the unit did not
         # take leaves a row silent, or its input is taken off by the routes that follow and checked below.
-        if routes and any(op.args[2] == catalog.LANE_VOLUME for op in levels):
+        if routes and any(op.kind == "lane" and op.args[2] == catalog.LANE_VOLUME for op in levels):
             def unlevelled(held):
                 return [r for r, want in enumerate(wanted.rows) for index, value in want.output
                         if index not in dict(held.rows[r].output) or not same(dict(held.rows[r].output)[index], value)]
