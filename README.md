@@ -109,9 +109,15 @@ For a trusted individual `BinaryPreset` protobuf (`.pb`), run this from the repo
 
 This works offline. Open **History** to try the new sound, then use **Save to QC** to put it in a free slot. Omit `--keep` to inspect only. Add `--simulated` for the simulated desk's History. Keep exported presets and command output private.
 
-When `native_grid_kept` is true, Tone Lab saved a native grid in its private `grids` folder. The desk prefers a verified cache hit. Otherwise it can send an unchanged compatible grid in one USB update to the existing **Tone Lab Preview** slot. It disconnects the inputs and checks the full response before connecting anything. The update changes the working sound. **Save to QC** writes a named preset to a free slot.
+When `native_grid_kept` is true, Tone Lab saved a native grid in its private `grids` folder. Preset identity, MIDI messages and tempo stay out of the imported sound. Referenced IRs and captures must already be on the unit. The source file remains unchanged. Whole backups use a different format.
 
-Edited sounds, combined A/B grids and unsupported files still have the ordinary builder. Preset identity, MIDI messages and tempo stay out of the imported sound. Referenced IRs and captures must already be on the unit. The source file remains unchanged. Whole backups use a different format. See the [USB findings](docs/QC_WIRE_SPEC.md#can-a-whole-preset-travel-over-usb) for limits and timings.
+### Faster builds for new designs
+
+On CorOS 4.1.1 Tone Lab can assemble a new sound locally and send the working grid in one USB update. This happens automatically in **Tone Lab Preview**. The desk still prefers a verified on-unit cache hit or a matching native grid.
+
+The first time it sees a supported row, Tone Lab lets the unit place the blocks, then remembers their original defaults and processor assignment in the private `block-defaults` folder. New designs can reuse those rows with different controls, scenes, bypass states and primary footswitch assignments. A new block order needs a new placement. Split paths, plug-ins, external assets and other unsupported designs use the ordinary builder.
+
+Tone Lab disconnects the inputs before the update and reads the whole preset back before routing or saving. **Save to QC** writes a named preset to a free slot. See the [USB findings](docs/QC_WIRE_SPEC.md#generating-a-preset-from-a-design) for measured times and limits.
 
 ## Installation
 

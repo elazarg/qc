@@ -25,7 +25,7 @@ GRID = ("chains", "bypass", "scene_labels", "stomp_mode_assignments", "stomp_is_
         "layout_code_1", "layout_code_2", "recompile_code_1", "recompile_code_2", "side_chain_follow_exists")
 
 
-def _complete(preset):
+def complete(preset):
     """Require the shape of a full unit read. A partial Grid update cannot be reused here."""
     if (list(preset.modified_version) != [FIRMWARE] or len(preset.chains) != ROWS
             or len(preset.bypass) != ROWS or len(preset.scene_labels) != SCENES
@@ -67,7 +67,7 @@ def _grid(preset):
 
 def keep(folder, preset):
     """Keep a private copy for the next build. Leave an existing copy alone, even if damaged."""
-    if not _complete(preset):
+    if not complete(preset):
         return False
     grid = _grid(preset)
     grid.modified_version.append(FIRMWARE)
@@ -89,17 +89,21 @@ def read(folder, key):
         data = (folder / "grids" / (key + ".pb")).read_bytes()
         grid = protocol.message_class("RecallPreset", "4.1")().preset
         grid.ParseFromString(data)
-        if _complete(grid) and from_preset(grid).slot_key() == key:
+        if complete(grid) and from_preset(grid).slot_key() == key:
             return grid
     except (OSError, DecodeError, ValueError):
         pass
     return None
 
 
+def sends_midi(preset):
+    return any(msg.type for msg in (*preset.midi_messages, *preset.midi_messages_general,
+                                    *preset.midi_messages_general_v2))
+
+
 def on_build(source, base, wanted):
     """Put a native grid into the current build preset with every input disconnected."""
-    if (not _complete(source) or any(msg.type for msg in (*base.midi_messages, *base.midi_messages_general,
-                                                        *base.midi_messages_general_v2))):
+    if not complete(source) or sends_midi(base):
         return None
     target = deepcopy(base)
     for field in GRID:

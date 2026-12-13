@@ -1,9 +1,9 @@
 """Putting a chain on the unit so that it can be heard, without ever building it twice.
 
-`Rig.ready(chain)` returns a slot holding the chain. The cache is keyed by the
-chain's digest, and a recalled slot is checked against the chain itself. If a
-chain with the same digest was built before, it is recalled from the cache: 1 to 3 s. Otherwise
-it is assembled in the build slot and stored in the cache: 11 to 17 s, once.
+`Rig.ready(chain)` verifies a cache hit against the chain itself. On a miss the
+build slot takes a matching native grid, a new design assembled from the
+unit's own block defaults and processor assignments, or ordinary grid edits.
+The result is checked again after it is stored in the cache.
 
 A cached chain is stored with its inputs disconnected and its outputs as
 wanted, so recalling it is silent. `Rig.connect` then sets each row's output

@@ -194,32 +194,65 @@ class Unit:
         None means the ordinary builder should run. Once the update is sent
         an uncertain result stops the job before any input or save.
         """
-        from lab.qc import native
+        from lab.qc import assemble, native
         from lab.qc.slots import BUILD, BUILD_NAME
 
         if not same_slot(self.slot, BUILD):
             raise Moved("The Tone Lab build slot is no longer selected.")
-        if not slots.held(BUILD):
+        build_name = slots.held(BUILD)
+        if not build_name:
             return None
-        if slots.held(BUILD) != BUILD_NAME or self.recalled_name != BUILD_NAME:
+        if build_name != BUILD_NAME or self.recalled_name != BUILD_NAME:
             raise Moved("The preset in the Tone Lab build slot changed.")
         if self.firmware != native.FIRMWARE:
             return None
+        base = self.recalled_preset
         source = native.read(slots.folder, key)
-        if source is None:
+        if source is not None:
+            target = native.on_build(source, base, wanted)
+            if target is None:
+                return None
+        elif assemble.eligible(base, wanted):
+            target = assemble.generate(slots.folder, base, wanted)
+        else:
             return None
-        base = self._preset()
-        if base is None or base != self.recalled_preset:
+        if self._preset() != base:
             raise Moved("Could not confirm the Tone Lab build slot.")
-        target = native.on_build(source, base, wanted)
-        if target is None:
-            return None
         current = from_preset(base)
         silent = current.with_routes([(0, row.outlet) for row in current.rows])
         if current != silent:
             self.run(plan_routes(current, silent), stop)
             self.guard()
             self.shows(lambda held: held == silent, "the disconnected build slot")
+        if target is None:
+            current, placed = self._new_layout(silent, wanted, stop)
+            assemble.learn(slots.folder, placed)
+            # A few isolated edits cost less than a complete transfer.
+            writes = plan_values(current, wanted) + plan_levels(current, wanted) + plan_routes(current, wanted)
+            if len(writes) >= 5:
+                target = assemble.generate(slots.folder, placed, wanted, placed=True)
+            if target is None:
+                return self.apply(wanted, current=current, stop=stop)
+        return self._replace_grid(target, stop)
+
+    def _new_layout(self, silent, wanted, stop):
+        """Let the unit place unfamiliar rows. Confirm a clear grid before learning any defaults."""
+        from lab.qc.slots import BUILD_NAME
+
+        operations = plan_structure(silent, wanted, fresh=True)
+        self.run((op for op in operations if op.kind != "add"), stop)
+        self.guard()
+        self.shows(lambda held: not held.blocks and not any(row.inlet for row in held.rows),
+                   "the empty build slot")
+        self.run((op for op in operations if op.kind == "add"), stop)
+        current, placed = self._placed(wanted)
+        self.guard()
+        if placed.name != BUILD_NAME or any(row.inlet for row in current.rows):
+            raise Moved("The disconnected build slot changed during assembly.")
+        return current, placed
+
+    def _replace_grid(self, target, stop):
+        """Commit a silent update to the working grid and verify it before any routing or save."""
         self.guard()
         if stop is not None and stop.is_set():
             raise Stopped("Stopped.")
@@ -236,7 +269,8 @@ class Unit:
         self.guard()
         if stop is not None and stop.is_set():
             raise Stopped("Stopped.")
-        return wanted
+        # A design leaves most controls unspecified. Keep the actual defaults for Shape and saving.
+        return from_preset(target)
 
     def store(self, slot, name):
         """Save the working preset into a slot under a name, and confirm it by recalling it."""
@@ -313,6 +347,32 @@ class Unit:
             self.guard()
             self.execute(op)
 
+    def _placed(self, wanted):
+        """The confirmed chain and its full device data, as soon as every model is in place."""
+        def layout(chain):
+            return [(row, column, block.model) for row, column, block in chain.blocks]
+
+        expected = layout(wanted)
+
+        def placed():
+            preset = self._preset()
+            if preset is None:
+                return None
+            held = from_preset(preset)
+            return (held, preset) if layout(held) == expected else None
+
+        try:
+            return self.until(placed, "every block in place")
+        except Mismatch:
+            self.guard()  # A block missing from another preset was not refused: the player moved.
+            held = self.read()
+            missing = [b.name for r, row in enumerate(wanted.rows) for c, b in enumerate(row.cells)
+                       if b is not None and (held.block(r, c) is None or held.block(r, c).model != b.model)]
+            if missing:
+                raise Refused(f"The Quad Cortex has no processing left for {missing[0]}. "
+                              "Remove a block or choose a lighter one.") from None
+            raise
+
     def apply(self, wanted, *, stop=None, sounding=(), fresh=False, current=None, preserve_scene=False):
         """Make the unit hold `wanted`, and return what it holds afterwards.
 
@@ -329,20 +389,7 @@ class Unit:
         if fresh:
             current = self.read()
         if structure:
-            def placed(held):
-                return all((held.block(r, c).model if held.block(r, c) else 0) == (b.model if b else 0)
-                           for r, row in enumerate(wanted.rows) for c, b in enumerate(row.cells))
-            try:
-                current = self.shows(placed, "every block in place")
-            except Mismatch:
-                self.guard()  # A block missing from another preset was not refused: the player moved.
-                held = self.read()
-                missing = [b.name for r, row in enumerate(wanted.rows) for c, b in enumerate(row.cells)
-                           if b is not None and (held.block(r, c) is None or held.block(r, c).model != b.model)]
-                if missing:
-                    raise Refused(f"The Quad Cortex has no processing left for {missing[0]}. "
-                                  "Remove a block or choose a lighter one.") from None
-                raise
+            current, _ = self._placed(wanted)
         resting_scene = None
         for attempt in range(2):
             ops = plan_values(current, wanted, resting_scene=resting_scene)

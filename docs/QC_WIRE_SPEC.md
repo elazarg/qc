@@ -115,9 +115,27 @@ The second load took **1.39 seconds** including checking the build preset, disco
 
 `qc-api preset-file` previews a 4.1 message offline. [Wire tests](../tests/test_lab_wire_spec.py) compare the decoded protobuf to the complete source. With `--keep`, the supported chain enters History. [Native grid storage](../lab/qc/native.py) keeps eligible grid fields privately under `grids/`, keyed by the exact chain including labels, routes and levels. The engine can also keep a grid from the confirmed read of an existing preset. A damaged local file is left intact.
 
-The desk checks the on-unit cache first. For a build, the [guarded unit](../lab/qc/unit.py) requires firmware 4.1.1, an existing named build slot, an unchanged sound and a complete compatible grid. It uses the build preset's identity, strips imported MIDI and file metadata, and keeps the build preset's tempo. It checks every stored output level, disconnects all inputs before replacement, and uploads with the inputs still disconnected. The loader requires a matching acknowledgement and a fresh request-matched read of the entire expected preset. An uncertain update stops the job before routing or saving.
+The desk checks the on-unit cache first. Direct loading through the [guarded unit](../lab/qc/unit.py) requires firmware 4.1.1, an existing named build slot and a complete compatible grid. A matching imported grid takes priority over generating a new one. It uses the build preset's identity, strips imported MIDI and file metadata, and keeps the build preset's tempo. It checks every stored output level, disconnects all inputs before replacement, and uploads with the inputs still disconnected. The loader requires a matching acknowledgement and a fresh request-matched read of the entire expected preset. An uncertain update stops the job before routing or saving.
 
-The ordinary builder handles edited sounds, other versions, partial grids, plug-ins, external IRs and captures, and blocks such as loopers or FX returns. An import does not install dependencies or unpack a backup. [Simulator tests](../tests/test_lab_native.py) cover the import, silent load, separate save, selection changes and failed verification.
+The ordinary builder handles other versions, partial grids, plug-ins, external IRs and captures, and blocks such as loopers or FX returns. An import does not install dependencies or unpack a backup. [Simulator tests](../tests/test_lab_native.py) cover the import, silent load, separate save, selection changes and failed verification.
+
+### Generating a preset from a design
+
+A design can leave most controls unspecified. The [assembler](../lab/qc/assemble.py) uses the values returned when the unit adds a fresh model, including typed cabinet selectors, hidden parameters and the complete block defaults. It learns only during an ordinary placement in the reserved build slot, after verifying that the old blocks and inputs are gone and before editing any controls. It never learns model defaults from the player's finished sounds.
+
+Each processor pair gets a layout code from the firmware. A cost estimate alone cannot predict that code. In one eight-block row the measured code was 7 even though the estimated load appeared to fit on a single processor. The loader therefore requires a recorded assignment for the same ordered model IDs. Gaps between blocks do not affect their order. A known row can move between the two row pairs or be combined with another known row. A new order goes back to the unit for placement. Local files are private, versioned by firmware and checked by SHA-256. Missing or damaged files trigger real placement.
+
+For supported serial designs on rows 1 and 3, the assembler fills in numeric controls, all eight scenes, bypass, scene labels, primary footswitch assignments and output levels. When it first learns a layout, it can apply the remaining controls together in one update. For fewer than five remaining operations it finishes incrementally. The next design with those rows can skip placement altogether. Split paths, expression assignments and unsupported bindings keep the existing builder. [Assembly tests](../tests/test_lab_assemble.py) exercise both paths, model refusal, stale blocks, cancellation and readback failures.
+
+The following are single silent measurements on CorOS 4.1.1. Timing starts with the build slot selected. It includes disconnection, preparation, transfer and verification. Directory listing, initial recall, audio and saving are outside the measurement.
+
+| Design | Ordinary build | Learning the rows | Generated with known rows |
+|---|---:|---:|---:|
+| 10 blocks, two amps and cabs, eight gain values, scene bypass and a footswitch | 13.80 s | 8.50 s | 1.63 s |
+| 14 blocks across rows of six and eight | 11.15 s | 10.60 s | 1.74 s |
+| 11 blocks combining previously learned rows with new values and switching | 12.98 s | Both rows already known | 1.63 s |
+
+Independent reads of the generated grids matched the incremental builds byte for byte after accounting for the cleared working name. The checks used disconnected inputs and outputs. They verified stored parameter data and routing on the working grid. Audio equivalence and saving a generated grid to a new slot still need separate hardware checks.
 
 ### Remaining questions
 
