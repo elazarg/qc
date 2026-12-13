@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beyond one IR · Tone Lab</title>
+<style>
+  * {box-sizing:border-box}
+  :root {--ink:#173932; --light:#bfdc82; --fine:#d5d9cd; --sub:#546960}
+  body {margin:0;background:#f6f5ee;color:var(--ink);font:16px/1.45 'Segoe UI',sans-serif}
+  main {width:min(900px,94%);margin:clamp(16px,4vh,52px) auto 48px}
+  header,.strip,.tabs,.option,.transport,.stat {display:flex;align-items:center;gap:10px}
+  header,.strip,.stat {justify-content:space-between;flex-wrap:wrap}
+  header {padding-bottom:16px;border-bottom:1px solid var(--fine)}
+  .brand {letter-spacing:.16em;font-size:12px;font-weight:bold;display:flex;align-items:center;gap:12px}
+  button,input,summary {cursor:pointer}
+  button {font:600 14px/1.3 'Segoe UI',sans-serif;min-height:38px;border:1px solid var(--fine);
+    color:inherit;background:transparent;padding:8px 14px;border-radius:9px;transition:background .12s}
+  button:hover {background:#eaece2}
+  button[aria-pressed=true] {background:var(--ink);color:white;border-color:transparent}
+  :focus-visible {outline:3px solid #de8650;outline-offset:3px}
+  h1 {font:normal clamp(34px,4.5vw,54px)/1.08 Georgia,serif;letter-spacing:-.04em;margin:22px 0 6px}
+  p {margin:5px 0 16px;color:var(--sub)}
+  .player {background:#12352f;color:#fff;border-radius:18px;padding:20px 24px;margin:20px 0}
+  .player button {border-color:#4d6c60;color:#e2ebdd}
+  .player button:hover {background:#285247}
+  .player button[aria-pressed=true],#play {background:var(--light);color:#12352f;border-color:transparent}
+  #play {font-size:16px;min-width:99px;min-height:44px}
+  #play:hover {background:#d3ed9f}
+  .transport {margin:16px 0 18px;gap:18px}
+  .plot {position:relative;width:100%;cursor:crosshair}
+  canvas {width:100%;height:90px;display:block}
+  #needle {position:absolute;top:0;bottom:0;width:2px;background:#ffe4ad;pointer-events:none}
+  .option {color:#dae6de;font-size:14px}
+  input {accent-color:var(--ink);margin:0}
+  .player input {accent-color:var(--light)}
+  #volume {width:94px}
+  #time,#delta,#error,output,.share {font-variant-numeric:tabular-nums}
+  #time {font-size:13px;color:#c1d1c7;min-width:42px}
+  #modes {display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+  #modes button {padding:10px 3px}
+  #modes button:last-child {border-style:dashed;color:#ffcd95}
+  #modes button:last-child[aria-pressed=true] {background:#ffcd95;color:var(--ink)}
+  .stat {padding-top:15px;font-size:14px;color:#dae6de}
+  #error,#delta {font-weight:600;color:white}
+  .option:has(:disabled) {opacity:.45}
+  #guide {font-size:16px;margin:0 2px 18px;color:var(--ink)}
+  details {border-top:1px solid var(--fine);padding:13px 0}
+  summary {font-weight:600}
+  .row {display:grid;grid-template-columns:115px 1fr 65px 62px 94px;gap:14px;align-items:center;
+    padding:7px 0;font-size:15px}
+  .row input {width:100%;min-width:0}
+  .row button {min-height:30px;padding:5px}
+  output,.share {text-align:right}
+  .share,details p,footer {font-size:14px;color:var(--sub)}
+  details p {max-width:80ch;margin:12px 0 6px}
+  footer {border-top:1px solid var(--fine);padding-top:12px}
+  a {font-weight:600;color:#245d49;text-underline-offset:3px}
+  [hidden] {display:none}
+  @media(max-width:680px){
+    .player {padding:14px}.tabs {gap:5px}
+    button {padding:7px 10px} #modes {grid-template-columns:repeat(3,1fr)}
+    .transport {gap:10px;margin:10px 0} #play {min-width:69px;padding:5px} #time {display:none}
+    .row {grid-template-columns:76px 1fr 42px 44px 47px;gap:5px;font-size:13px}
+    .share {font-size:12px} .row button {font-size:12px}
+  }
+</style>
+<main>
+  <header>
+    <span class="brand">
+      <svg width="34" height="27" viewBox="0 0 34 27" aria-hidden="true">
+        <path stroke="currentColor" stroke-width="3" stroke-linecap="round" d="M2 12v3m6-9v15m6-19v23m6-17v11m6-9v7m6-5v3"/>
+      </svg> TONE LAB
+    </span>
+    <div class="tabs" id="studies" aria-label="Effect"></div>
+  </header>
+  <h1>What can one IR capture?</h1>
+  <p id="about"></p>
+  <section class="player" aria-label="Loop player">
+    <div class="strip">
+      <div class="tabs" id="clips" aria-label="Phrase"></div>
+      <label class="option">Volume <input id="volume" type="range" value="65" min="0" max="100"></label>
+    </div>
+    <div class="transport">
+      <button id="play">▶ Play</button>
+      <div class="plot" title="Click to jump within the loop">
+        <canvas id="wave" width="1600" height="180"></canvas><div id="needle"></div>
+      </div>
+      <span id="time"></span>
+    </div>
+    <div id="modes" aria-label="Reconstruction"></div>
+    <div class="stat">
+      <label class="option"><input type="checkbox" id="missing"> Hear only what’s missing</label>
+      <span id="delta"></span>
+      <span id="error"></span>
+    </div>
+  </section>
+  <p id="guide" aria-live="polite"></p>
+  <details>
+    <summary>Mix the parts</summary>
+    <p>Solo a contribution or reverse it below zero. The percentages on the right show each part’s share of the energy on the fitting takes.</p>
+    <div id="mix"></div>
+  </details>
+  <details>
+    <summary>How the comparison works</summary>
+    <p id="fit"></p>
+    <p>First fit one 1,024-sample IR. Then add a clipped copy of the input. Finally, let recent playing change the level of that copy. Each new branch gets its own IR and all earlier filters are refitted.</p>
+    <p>Drive and Memory are the changes between those fits. They’re orthogonal on the fitting takes, in this order. They can overlap on new playing. The remainder is whatever the last fit misses. Only the recording or model can supply it.</p>
+    <p>RMS error measures the difference from the target divided by the target’s RMS level on this loop. It doesn’t measure how similar they sound. All mixes share a playback gain within the loop. The dry preview alone is matched to the target’s RMS level.</p>
+    <p id="pairInfo">The two dry notes are identical. The chord ends 86 ms before the second note, well beyond the IR’s 21 ms span. The note comparison uses the first and last seconds of the loop.</p>
+  </details>
+  <footer class="strip">
+    <a id="save">Save the fitted linear IR ↓</a>
+    <span>Mono WAV · 48 kHz · 24 bit · 1,024 samples · gain normalized</span>
+  </footer>
+</main>
+<script type="application/json" id="data">/*STUDY*/</script>
+<script>
+"use strict"
+const $ = id => document.getElementById(id)
+const studies = JSON.parse($('data').textContent)
+const modes = [
+  ['Dry',         [0,0,0,0,1], 'The input before this effect. The preview level is matched to the target.'],
+  ['Target',      [1,1,1,1,0], 'Switch to IR only while the loop plays. Add Drive, then Memory, and compare each one with Target.'],
+  ['IR only',     [1,0,0,0,0], 'One fixed filter treats quiet and hard attacks the same way. Try + Drive.'],
+  ['+ Drive',     [1,1,0,0,0], 'A clipped copy adds harmonics. Its response to the current sample is fixed.'],
+  ['+ Memory',    [1,1,1,0,0], 'The recent input level now affects the response. Turn on “Hear only what’s missing” to isolate the remainder.'],
+  ['Flip memory', [1,1,-1,0,0], 'The contribution of Memory is subtracted instead of added. This is a new effect.']
+]
+const target = modes[1][1]
+const tracks = ['Linear IR','Drive','Memory','Remainder']
+let study, clip, audio, master, parts, weights = target, playing = false, nodes = [], offset = 0, started = 0
+const rate = 48000
+
+function tabs(id, labels, choose) {
+  $(id).replaceChildren(...labels.map((name,i) => {
+    const b = document.createElement('button')
+    b.textContent = name
+    b.onclick = () => choose(i)
+    return b
+  }))
+}
+function mark(id, chosen) {
+  Array.from($(id).children).forEach((b,i) => b.setAttribute('aria-pressed', i === chosen))
+}
+function decode(encoded) {
+  const bytes = atob(encoded)
+  let i = 0
+  return Array.from({length:5}, () => {
+    const channel = new Float32Array(bytes.length/15)
+    for (let j=0; j<channel.length; j++) {
+      const value = bytes.charCodeAt(i++) | bytes.charCodeAt(i++)<<8 | bytes.charCodeAt(i++)<<16
+      channel[j] = (value<<8) / 2147483648
+    }
+    return channel
+  })
+}
+
+function chooseStudy(i) {
+  study = studies[i]
+  mark('studies', i)
+  $('about').textContent = study.about
+  $('fit').textContent = study.fit
+  $('pairInfo').hidden = !study.pair
+  $('save').href = 'data:audio/wav;base64,' + study.ir
+  $('save').download = study.file
+  tabs('clips', study.labels, chooseClip)
+  weights = target
+  $('missing').checked = false
+  chooseClip(0)
+}
+function chooseClip(i) {
+  stopNodes()
+  clip = i
+  mark('clips', i)
+  parts = decode(study.clips[i])
+  offset = 0
+  update()
+  if (playing) startNodes()
+  position()
+}
+
+function gains() {
+  return $('missing').checked ? target.map((x,i) => x-weights[i]) : weights
+}
+function setVolume() {
+  if (master) master.gain.setTargetAtTime(.55 * ($('volume').value/100)**2, audio.currentTime, .01)
+}
+function startNodes() {
+  const levels = gains()
+  nodes = parts.map((part,i) => {
+    const source = audio.createBufferSource()
+    source.buffer = audio.createBuffer(1,part.length,rate)
+    source.buffer.copyToChannel(part,0)
+    // Avoid a click when a recorded phrase ends on a ringing string.
+    const samples = source.buffer.getChannelData(0)
+    for (let j=0; j<240; j++) {
+      samples[j] *= j/240
+      samples[samples.length-1-j] *= j/240
+    }
+    source.loop = true
+    const gain = audio.createGain()
+    gain.gain.value = levels[i]
+    source.connect(gain).connect(master)
+    return {source,gain}
+  })
+  started = audio.currentTime + .025
+  nodes.forEach(n => n.source.start(started, offset))
+}
+function stopNodes() {
+  for (const n of nodes) {
+    n.gain.gain.setTargetAtTime(0, audio.currentTime, .004)
+    n.source.stop(audio.currentTime + .024)
+  }
+  nodes = []
+}
+function elapsed() {
+  const t = playing ? Math.max(0, audio.currentTime - started) : 0
+  return (offset + t) % (parts[0].length/rate)
+}
+function position() {
+  const t = elapsed()
+  $('needle').style.left = 100*t*rate/parts[0].length + '%'
+  $('time').textContent = t.toFixed(1)+' s'
+}
+function tick() {
+  position()
+  if (playing) requestAnimationFrame(tick)
+}
+$('play').onclick = async () => {
+  if (!audio) {
+    audio = new AudioContext()
+    master = audio.createGain()
+    master.gain.value = 0
+    master.connect(audio.destination)
+    setVolume()
+  }
+  if (playing) {
+    offset = elapsed()
+    stopNodes()
+    playing = false
+  } else {
+    await audio.resume()
+    playing = true
+    startNodes()
+    tick()
+  }
+  $('play').textContent = playing ? 'Ⅱ Pause' : '▶ Play'
+}
+$('wave').onclick = e => {
+  stopNodes()
+  offset = e.offsetX / $('wave').clientWidth * parts[0].length/rate
+  if (playing) startNodes()
+  position()
+}
+$('volume').oninput = setVolume
+
+function draw(pair, dry) {
+  const canvas = $('wave'), ctx = canvas.getContext('2d')
+  const [a,b,c,d,x] = parts, [u,v,w,z,h] = weights
+  const width = canvas.width, mid = canvas.height/2
+  const missing = $('missing').checked
+  ctx.clearRect(0,0,width,mid*2)
+  let energy = 0, error = 0, first = 0, last = 0
+  const peaks = new Float32Array(width/5)
+  for (let i=0; i<a.length; i++) {
+    const y = a[i]+b[i]+c[i]+d[i]
+    const mix = u*a[i]+v*b[i]+w*c[i]+z*d[i]+h*x[i]
+    const sample = missing ? y-mix : mix
+    const k = Math.floor(i*peaks.length/a.length)
+    peaks[k] = Math.max(peaks[k],Math.abs(sample))
+    energy += y*y
+    error += (y-mix)**2
+    if (i < rate) first += sample*sample
+    if (i >= 2*rate) last += sample*sample
+  }
+  const scale = (mid-2)/Math.max(.00001,...peaks)
+  peaks.forEach((peak,k) => {
+    ctx.fillStyle = pair && k>=peaks.length/3 && k<2*peaks.length/3 ? '#e6b97f' : '#b9dfb9'
+    const size = Math.max(1,scale*peak)
+    ctx.fillRect(k*5,mid-size,3,size*2)
+  })
+  $('error').textContent = dry ? 'RMS matched' : 'RMS error  ' + (100*Math.sqrt(error/energy)).toFixed(1)+'%'
+  const db = 10*Math.log10(last/first)
+  $('delta').textContent = pair && Number.isFinite(db) ?
+    'Second note  ' + (Math.abs(db)<.05 ? '0.0' : (db>0?'+':'')+db.toFixed(1))+' dB' : ''
+}
+
+const rows = tracks.map((name,i) => {
+  const row = document.createElement('div')
+  row.className = 'row'
+  row.innerHTML = '<span></span><input type="range" min="-100" max="100"><output></output><button>Solo</button><span class="share"></span>'
+  const [title,slider,value,solo,share] = row.children
+  title.textContent = name
+  slider.setAttribute('aria-label', name)
+  solo.setAttribute('aria-label', 'Solo '+name)
+  slider.oninput = () => {
+    weights = weights.slice()
+    weights[4] = 0
+    weights[i] = slider.value/100
+    $('missing').checked = false
+    update()
+  }
+  solo.onclick = () => select(target.map((_,j) => Number(j===i)))
+  $('mix').append(row)
+  return {slider,value,solo,share}
+})
+function select(mix) {
+  weights = mix
+  $('missing').checked = false
+  update()
+}
+function update() {
+  const mode = modes.findIndex(m => m[1].every((w,j) => w===weights[j]))
+  mark('modes', mode)
+  const pair = study.pair && clip===0
+  $('missing').disabled = mode===0 || mode===1
+  if ($('missing').disabled) $('missing').checked = false
+  const levels = gains()
+  nodes.forEach((n,i) => n.gain.gain.setTargetAtTime(levels[i],audio.currentTime,.008))
+  rows.forEach(({slider,value,solo,share},i) => {
+    slider.value = Math.round(100*weights[i])
+    value.textContent = slider.value+'%'
+    solo.setAttribute('aria-pressed',weights.every((w,j) => w===Number(i===j)))
+    share.textContent = (100*study.shares[i]).toFixed(1)+'%'
+  })
+  let guide = mode>=0 ? modes[mode][2] : 'Custom mix. Choose Target to restore all four parts.'
+  if (pair && mode===1) guide = 'The same dry note plays twice. Compare the second note after the chord with IR only, then try Flip memory.'
+  if ($('missing').checked) guide = 'You’re hearing the target minus this mix. The error is relative to the target on this loop.'
+  $('guide').textContent = guide
+  draw(pair,mode===0)
+}
+$('missing').onchange = update
+tabs('modes',modes.map(m => m[0]), i => select(modes[i][1]))
+tabs('studies',studies.map(s => s.name),chooseStudy)
+$('studies').hidden = studies.length===1
+chooseStudy(0)
+</script>
+</html>

@@ -161,3 +161,35 @@ Build on the [instrument profiles](../lab/hearing/profile.py), [test signals](..
 [measurements](../lab/hearing/measure.py), [Shape checks](../lab/sound/knobs.py) and
 [design validation](../lab/sound/design.py). Keep [playing first](PLAYING_FIRST.md). The experiments
 can begin offline, with no new desk controls. Personal takes, fitted models and results stay local.
+
+## An experiment you can hear
+
+Run the [amp study](../research/amp_study.py) from the project root, giving it a new folder.
+
+```powershell
+.\.venv\Scripts\python.exe -m research.amp_study personal\amp-study
+```
+
+Open `Listen.html` in that folder. The page contains the audio and the fitted IR. It works offline.
+The target is a synthetic clipper with gain recovery feeding a hand-drawn speaker IR. The model
+deliberately uses a different clipping curve and recovery time. The two audition phrases never enter
+the fit.
+
+- **Same note twice.** The dry notes are identical and the chord ends well before the second
+  note's 1,024-sample history begins. Compare **Target**, **IR only**, **+ Drive** and **+ Memory**.
+  A fixed short IR after a memoryless clipper must treat the two notes alike. Reverse the contribution
+  of the last fit with **Flip memory**. A component that helped explain a sound can become a new effect.
+- **Riff.** Try **Hear only what’s missing** at each step. A large difference can come from gain or
+  timing. A small one can matter if it lands on the pick attack.
+
+The [fitter](../research/decompose.py) starts every take at rest. It filters the input, a clipped
+copy, and the change to that copy from a gain controlled by recent input level. It fits the first
+signal, then the first two, then all three. Mix the **differences between fits** to hear the
+orthogonal contributions. Only the first fit exports as one IR. The remainder closes the sum on
+each known recording and cannot predict a new performance.
+
+For recorded pairs, keep a common input gain, check alignment, and reserve entire takes before
+choosing the model. State which channels were compared. Check the value of longer filters separately
+from the value of more branches. Three 256-tap filters use fewer coefficients than one 1,024-tap
+filter, though clipping and tracking the envelope also cost work. Report both the error on fresh
+playing and what the player heard.
