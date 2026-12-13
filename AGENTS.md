@@ -5,6 +5,10 @@ machine, mostly by coding agents he directs. `README.md` says what the app does;
 packages; `docs/WHOLE_CODEBASE_REVIEW.md` and `docs/CODEBASE_REVIEW.md` hold the reviews and what was done
 about them. This page holds the rules that are not in the code.
 
+[What should change when I play?](docs/TRANSFORMATIONS.md) sets out the direction for future work on
+tone design, Shape and listening. It separates the intended change to a performance from the chain
+that realizes it and suggests experiments to judge how closely they agree.
+
 ## Running things
 
 - Use `.\.venv\Scripts\python.exe`, never a bare `python`.

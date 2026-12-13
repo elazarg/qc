@@ -1,0 +1,163 @@
+# What should change when I play?
+
+Design direction for Tone Lab, December 2026. The examples below are proposals for future iterations.
+The [README](../README.md) describes what works today.
+
+**Start with the performance. Describe precisely what to change and what to preserve. Then find the
+closest way to do it on the equipment available.** A pedal chain is one possible answer. Keep the
+description so we can try a better answer later.
+
+## The guitar is already doing something
+
+By the time the signal reaches Tone Lab, the fingers, pick, strings, pickups, wiring, guitar controls
+and anything else before the input have shaped it. *Dry* means recorded at that point. It carries
+the player's timing, touch, noise, dynamics and choice of gear. Flattening the spectrum or matching
+every note's level could destroy exactly what the player wants to keep.
+
+| Question | What to keep track of |
+| --- | --- |
+| What arrived? | The **source**, usually dry guitar, where it was recorded and at what level. A take includes both the instrument and the playing. |
+| What should change or survive? | The **intention**, in the player's words, including what would count as going too far. |
+| What should happen for each input? | The **transformation**, including how it responds to earlier notes, time and controls. |
+| How can we do it here? | A **realization**, such as a particular chain on the Quad Cortex, with its costs and limits. |
+| What came out? | The **result** for this particular performance. One recording alone cannot tell us how the transformation treats a different performance. |
+
+The simplest transformation returns the input unchanged. Use it as the origin for comparisons and
+keep the dry signal available as an ingredient. For a revision, the player may want to preserve
+everything about A except one quality. Compare the revision with A as well.
+
+Changing guitars makes two different wishes possible. **Keep the transformation** so that the
+differences between instruments come through, or **keep the intention** and adapt the transformation
+to the new source. For instance, one pickup may already give enough definition. Applying the same
+treble lift to both could make it harsh. Respect the instrument chosen on the desk and the original
+instrument and pickup setting of each take. Never silently relabel a recording.
+
+## One request, several ways to realize it
+
+> Let the pick come through cleanly, then let the held note roughen. Keep the difference between
+> soft and hard picking.
+
+An executable first interpretation could let the dry attack through, then fade towards a saturated
+copy as the note settles. Specify how to detect the onset, how long to wait, the fade, the saturation
+curve, how the two paths align and what a second onset does during the fade. A precise rule can still
+be a poor interpretation. Try a rapid second note and a chord whose strings arrive one at a time.
+Does each string send the whole chord back to clean? Ask the player to judge that behavior.
+
+| Candidate | What to expect and check |
+| --- | --- |
+| One fixed IR | Can shape the pick's spectrum. Cannot switch the blend according to a detected onset or generate saturation harmonics. |
+| Dry and driven paths at a fixed blend | Can keep some attack and add harmonics. Check whether the same blend dirties the attack or leaves too little drive on held notes. |
+| A blend controlled by the attack | Can follow the requested timing if the target supports the detector and routing. Check for false triggers, phase cancellation and loss of picking dynamics. |
+
+Render the rule offline first when possible. Keep that version separate from each approximation.
+For live software, count latency and computation. For the Quad Cortex, check the actual blocks,
+routing, processing budget, scenes and available assets. A single IR, a capture or a physical
+pedalboard imposes different limits. Compare what each can reproduce. Keep the unmet part of the
+request visible even when the best available approximation is musically useful.
+
+In shorthand, let `T` be the desired transformation and `R` a realization that fits the target.
+For each performance `x`, compare `R(x)` with `T(x)`. Seek the smallest error across the playing
+that matters, subject to what must be preserved. If two realizations are equally good, prefer the
+simpler one. When all we know is the player's request, record the tests it suggests and leave
+unspecified behavior open. A request need not define a unique ideal waveform.
+
+## A small vocabulary for building transformations
+
+Pedals bundle operations that recur in other pedals. An EQ, a static cabinet response and a fixed
+echo can all be expressed by convolution given enough time. A compressor and tremolo both multiply
+the audio by a changing gain. What drives the gain makes them different.
+
+Try the following vocabulary before adding a special case for another device.
+
+| Operation | Examples |
+| --- | --- |
+| Scale and add | Gain, polarity, a dry blend, stereo mixing |
+| Map a value through a curve | Clipping, rectification, a gain law |
+| Remember and retrieve | Delayed samples, an envelope, time since the last attack, a variable read position |
+| Multiply signals | Apply an envelope, tremolo, ring modulation |
+| Supply another signal | A clock, oscillator, noise, expression pedal or second input |
+
+Connect these in **series**, in **parallel**, through **feedback** that carries state forward,
+or as **control** where one path changes another's behavior. A branch can measure the playing
+without ever being mixed into the output. A delay with a moving read position can produce chorus.
+Feeding part of its output back changes the resonances. Check stability, latency and headroom
+where paths meet or recirculate.
+
+This is a candidate vocabulary, with convenient operations such as convolution built on top.
+Small, easy to use and mathematically independent are different goals. Keep a higher-level
+operation when it makes a musical intention easier to express or a realization cheaper to run.
+
+## What can we separate by measurement?
+
+Start with the best linear approximation for a chosen collection of inputs. For input `x`, measured
+output `y` and fitted impulse response `h`, the residual is `y − h * x`, where `*` means convolution.
+The fit depends on which performances, input levels, time span and errors we weight most heavily.
+A clean verse and loud chords may give quite different answers for the same amp.
+
+For a first experiment, try fitting successively richer models to the same recordings.
+
+1. **Linear response.** Fit an IR long enough to include the relevant delay and decay.
+2. **Waveform shaping.** Add functions of individual sample values, such as powers of the input,
+   allowing the shaped signals to be filtered. This covers parallel branches of waveshaping and EQ.
+3. **Interactions over time.** Add products of samples from different times. Check whether the
+   same note after silence and after a loud chord needs different treatment.
+4. **Variation across repeats.** Replay identical input from a known starting state. Investigate
+   free-running modulation, controls, noise and timing drift separately.
+
+The first three fits can use nested linear spaces of features. With least squares, the same weighting
+and an exact projection at each step, the **increments** between those fits are orthogonal on the
+fitting data. That means their energies add without cross terms there. It gives no guarantee of
+independent audible qualities, unique physical stages or the same split on another guitar. The order
+in which we add features affects which gets credit. Repeated passes are a separate check. The
+remaining error can include a short IR, poor alignment, missed dynamics or noise.
+
+For two proposed Shape moves, start from the same sound and subtract its output from each changed
+output. Compare those two **differences** over the same playing. If both are measurable, their
+normalized inner product tells us how closely the changes align in waveform space. A value near
+zero suggests orthogonality on these inputs. Also check whether turning either knob
+moves the quality the other is meant to control, and whether turning both together still works.
+Those are the tests that matter to the player.
+
+This direction draws on [best linear approximation](https://arxiv.org/abs/1607.01217) and
+[Wiener and Volterra expansions](https://www-home.fh-konstanz.de/~mfranz/Publications_files/mlsp04.pdf).
+Higher orders quickly become expensive. The practical question is how few terms explain changes
+the player cares about on fresh playing.
+
+## How to judge an approximation
+
+Use the same dry phrase and starting conditions for comparisons. Preserve the input level into
+nonlinear stages. Compensate for measurement latency without removing intentional delay. Match
+playback loudness for blind comparisons while keeping gain and dynamic changes available to measure.
+
+- **Measure the requested change.** Compare attacks and sustains separately, harmonic levels on
+  single tones, intermodulation on two tones, decay after a stop, or stereo balance as appropriate.
+- **Test what should survive.** Compare the soft-to-firm level difference before and after processing,
+  or the contrast between pickup settings on the same gesture. A better average spectrum can still
+  hide a lost attack. Report the trade-off before combining errors into a score.
+- **Try unfamiliar playing.** Reserve whole takes for evaluation. Include quiet and hard attacks,
+  chords, muted notes, rests and changes of pickup where relevant. Say which inputs the result covers.
+- **Play through it.** Replaying a phrase holds the fingers constant. A live player may pick more
+  softly into compression, leave space for an echo or lean into sustain. Only playing can test that
+  feedback loop. Keep the player's preference distinct from the measured error.
+
+## Where to start in Tone Lab
+
+1. **Use the IR sketches as known cases.** [The offline generator](../research/irs.py) spans
+   approximations of familiar speakers, invented cabinets, resonant bodies and spaces, and unusual
+   filters. Compare Felt with Porcelain, try the vowel in Open Mouth, then compare Upstroke and
+   Downstroke. The last pair has identical spectral magnitude and opposite time order. A comparison
+   that calls them identical misses what happens to a pick attack. Try the short and long versions
+   separately to expose the cost of a limited IR length.
+2. **Decompose one driven amp.** First recover a known linear filter, a static clipper and a processor
+   with known memory from synthetic examples. Then use paired dry and processed takes for one amp.
+   Audition each successive reconstruction and its residual. Keep the extra complexity only if it
+   helps on held-out playing. The simulated unit can test the workflow. It cannot validate amp tone.
+3. **Carry one intention through a round.** Keep the request, preservation tests and ideal behavior
+   alongside the three designs. Reuse A/B, Shape and Difference to compare the realizations. When a
+   closer realization becomes possible, try it beside the kept sound without overwriting it. Existing
+   sounds can stay playable even when their original intention is unknown.
+
+Build on the [instrument profiles](../lab/hearing/profile.py), [test signals](../lab/hearing/probe.py),
+[measurements](../lab/hearing/measure.py), [Shape checks](../lab/sound/knobs.py) and
+[design validation](../lab/sound/design.py). Keep [playing first](PLAYING_FIRST.md). The experiments
+can begin offline, with no new desk controls. Personal takes, fitted models and results stay local.

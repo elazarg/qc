@@ -4,6 +4,8 @@ Tone Lab helps you make and improve presets for a Neural DSP Quad Cortex by play
 
 Start it with **Tone Lab.exe**, **Start Tone Lab.cmd**, or `.\.venv\Scripts\python.exe -m lab`. `python -m lab --simulated` runs it with a simulated unit and no hardware. Opening it again brings the open window forward.
 
+[What should change when I play?](docs/TRANSFORMATIONS.md) describes the direction for future versions. Start with the guitar as played, say what to change and preserve, then find the closest way to do it on the available gear.
+
 ## The desk
 
 Everything happens in the one window: no other windows, no dialogs, no keyboard shortcuts. A list that drops down and the words of a **?** are drawn inside the window. (One exception: if the app cannot start, a message box says why, because there is no window yet to say it in.)
