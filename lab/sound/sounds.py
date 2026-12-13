@@ -96,7 +96,10 @@ def write_whole(path, text):
     path = Path(path)
     part = path.with_name(f"{path.name}.{uuid4().hex[:8]}.part")
     try:
-        part.write_text(text, encoding="utf-8")
+        if isinstance(text, bytes):
+            part.write_bytes(text)
+        else:
+            part.write_text(text, encoding="utf-8")
         for attempt in range(6):
             try:
                 os.replace(part, path)

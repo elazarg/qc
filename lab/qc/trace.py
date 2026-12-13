@@ -38,7 +38,11 @@ def recording(device, path):
                 return found
 
             def call(*args, **options):
-                entry, started = {"call": name, "args": _plain(args), "options": _plain(options)}, time.monotonic()
+                started = time.monotonic()
+                if name == "update_working_preset":
+                    entry = {"call": name, "update": _told(args[0] if args else options["preset"])}
+                else:
+                    entry = {"call": name, "args": _plain(args), "options": _plain(options)}
                 try:
                     reply = found(*args, **options)
                     entry.update(_told(reply))

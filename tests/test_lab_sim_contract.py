@@ -356,6 +356,9 @@ def replayed(lines):
             if behind is not None:
                 found["problems"].append(f"line {behind[0]}: {behind[2]}")
                 behind = None
+            if call == "update_working_preset":
+                args = [recorded_preset(entry["update"])]
+                known["preset"] = True
             getattr(sim, call)(*args, **options)
             if call == "recall":
                 known["preset"] = here() in saved
@@ -451,6 +454,17 @@ class TraceTest(unittest.TestCase):
         engine.save(one_row(PLEXI, V30), "Kept", {"drive": .3})
         engine.close()
         return path.read_text(encoding="utf-8").splitlines()
+
+    def test_a_working_preset_update_replays_as_a_full_replacement(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "session.jsonl"
+            device = recording(SimUnit(), path)
+            current = device.get_current_preset()
+            current.scene_labels[3] = "Lead"
+            device.update_working_preset(current)
+            device.get_current_preset()
+            found = replayed(path.read_text(encoding="utf-8").splitlines())
+        self.assertEqual((found["problems"], found["late"], found["compared"]), ([], [], 1))
 
     def test_a_trace_of_the_simulated_unit_replays_without_a_difference(self):
         with TemporaryDirectory() as folder:

@@ -52,10 +52,16 @@ def schema(version):
                           "actions": protocol.ACTION}}
 
 
-def recall_reports(preset, request_id):
-    """Frame the editor's 4.1 RecallPreset update for offline comparison. No transport is opened."""
+def recall_update(preset, request_id):
+    """The editor's 4.1 working-preset update. Leave reason absent, including on the wire."""
     message = protocol.message_class("RecallPreset", "4.1")(action=protocol.ACTION["UPDATE"], request_id=request_id)
     message.preset.CopyFrom(preset)
+    return message
+
+
+def recall_reports(preset, request_id):
+    """Frame the same update for offline comparison. No transport is opened."""
+    message = recall_update(preset, request_id)
     return protocol.message_to_reports(protocol.encode_message("RecallPreset", message.SerializeToString()))
 
 

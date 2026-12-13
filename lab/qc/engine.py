@@ -29,6 +29,7 @@ from qc_mcp import leveling
 from lab.sound import catalog
 from lab.sound.chain import INTERNAL, MULTI_OUT, Chain, Row, differences, routed
 from lab.hearing.listen import RoundTripChanged, calibrate, calibration, listen
+from lab.qc import native
 from lab.qc.rig import Rig, held_silent
 from lab.qc.slots import cache_name
 from lab.qc.unit import CEILING_DB, Moved, same_slot
@@ -658,9 +659,10 @@ class Engine:
         self.shown = None
         self.unit.slot = None
         held = self.unit.recall(slot)
-        name = self.unit.recalled_name
         self.visited = slot                 # the app moved the unit here, so it may move it back on close
-        return held, name
+        if self.unit.firmware == native.FIRMWARE:
+            native.keep(self.slots.folder, self.unit.recalled_preset)
+        return held, self.unit.recalled_name
 
     def save_slots(self):
         from lab.qc.slots import CACHE_SLOTS

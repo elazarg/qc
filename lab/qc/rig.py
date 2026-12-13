@@ -77,7 +77,10 @@ class Rig:
         self.unit.slot = None
         self.unit.recall(BUILD)
         self.unit.slot = BUILD
-        held = self.unit.apply(held_silent(chain), stop=stop, fresh=True)
+        wanted = held_silent(chain)
+        held = self.unit.load_grid(self.slots, digest, wanted, stop=stop)
+        if held is None:
+            held = self.unit.apply(wanted, stop=stop, fresh=True)
         if not store:
             return BUILD, held
         # The directory read at the start may be old: the player may have saved something into the cache's slots.
@@ -87,7 +90,7 @@ class Rig:
         if stop is not None and stop.is_set():
             raise Stopped("Stopped.")
         held = self.unit.store(target, cache_name(digest))
-        wrong = differences(held, held_silent(chain))
+        wrong = differences(held, wanted)
         if wrong:
             raise Mismatch("The stored chain did not match what was asked for: " + "; ".join(wrong[:3]))
         self.slots.remember(digest, target)

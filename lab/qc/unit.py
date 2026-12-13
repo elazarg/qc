@@ -85,7 +85,7 @@ class Unit:
         self.clock, self.sleep = clock, sleep
         self.slot = None          # the slot being worked on; writes are refused anywhere else
         self.firmware = getattr(device, "firmware", None)
-        self.recalled_name = None
+        self.recalled_preset = None
 
     # ---- reading ----
 
@@ -157,35 +157,86 @@ class Unit:
         if self.slot is not None and not same_slot(self.position(), self.slot):
             raise Moved("The selected preset changed on the Quad Cortex. Nothing more was written to it.")
 
+    @property
+    def recalled_name(self):
+        return self.recalled_preset.name if self.recalled_preset is not None else None
+
     def recall(self, slot):
         self.device.recall(folder_key=slot["folder_key"], position=slot["position"],
                            is_factory=slot.get("is_factory", False))
         self.until(lambda: same_slot(self.position(), slot), "the recalled preset")
         # The slot number can arrive before the new grid. Confirm two consecutive views,
         # including the name, without a second independent name lookup.
-        def view():
-            preset = self._preset()
-            return (preset.name, from_preset(preset)) if preset is not None else None
-
-        previous = view()
+        previous = self._preset()
 
         def settled():
             nonlocal previous
-            here = view()
+            here = self._preset()
             if here != previous:
                 previous = here
                 return None
             return here
 
-        self.recalled_name, held = self.until(settled, "the recalled preset contents")
+        confirmed = self.until(settled, "the recalled preset contents")
         if not same_slot(self.position(), slot):
             raise Moved("The selected preset changed during recall.")
-        return held
+        self.recalled_preset = confirmed
+        return from_preset(confirmed)
 
     def select_scene(self, scene):
         self.guard()
         self.device.set_scene(scene)
         self.until(lambda: self.scene() == scene, f"scene {'ABCDEFGH'[scene]}")
+
+    def load_grid(self, slots, key, wanted, *, stop=None):
+        """Try one silent working-preset update in the existing build slot.
+
+        None means the ordinary builder should run. Once the update is sent
+        an uncertain result stops the job before any input or save.
+        """
+        from lab.qc import native
+        from lab.qc.slots import BUILD, BUILD_NAME
+
+        if not same_slot(self.slot, BUILD):
+            raise Moved("The Tone Lab build slot is no longer selected.")
+        if not slots.held(BUILD):
+            return None
+        if slots.held(BUILD) != BUILD_NAME or self.recalled_name != BUILD_NAME:
+            raise Moved("The preset in the Tone Lab build slot changed.")
+        if self.firmware != native.FIRMWARE:
+            return None
+        source = native.read(slots.folder, key)
+        if source is None:
+            return None
+        base = self._preset()
+        if base is None or base != self.recalled_preset:
+            raise Moved("Could not confirm the Tone Lab build slot.")
+        target = native.on_build(source, base, wanted)
+        if target is None:
+            return None
+        current = from_preset(base)
+        silent = current.with_routes([(0, row.outlet) for row in current.rows])
+        if current != silent:
+            self.run(plan_routes(current, silent), stop)
+            self.guard()
+            self.shows(lambda held: held == silent, "the disconnected build slot")
+        self.guard()
+        if stop is not None and stop.is_set():
+            raise Stopped("Stopped.")
+        self.device.update_working_preset(target)
+        # CorOS clears the working name. Require every other field to survive
+        # in a separate, request-matched read, including the absence of old blocks.
+        target.name = ""
+
+        def confirmed():
+            self.guard()
+            return self._preset() == target
+
+        self.until(confirmed, "the complete preset update")
+        self.guard()
+        if stop is not None and stop.is_set():
+            raise Stopped("Stopped.")
+        return wanted
 
     def store(self, slot, name):
         """Save the working preset into a slot under a name, and confirm it by recalling it."""

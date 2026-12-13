@@ -101,6 +101,16 @@ class Device:
             finally:
                 self._qc._pending.clear()
 
+    def update_working_preset(self, preset):
+        """Replace the working grid. An acknowledgement alone cannot confirm the new contents."""
+        from qc_mcp.transport import QCError
+        from lab.qc.wire_spec import recall_update
+
+        message = recall_update(preset, self.next_request_id())
+        _, reply, _ = self.request("RecallPreset", message, timeout_ms=3500)
+        if reply is None or reply.request_id != message.request_id:
+            raise QCError("The Quad Cortex did not acknowledge the preset update.")
+
     def set_stomp_momentary(self, switch, enabled):
         """Set the switch-wide flag after its block assignments have been installed."""
         from qc_mcp import protocol

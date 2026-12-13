@@ -37,7 +37,7 @@ The follow-up run covered 1,242 tests in 174 seconds. Two opt-in hardware contra
 
 ### Limits and follow-up work
 
-- Hardware latency, firmware behaviour, the sound of real models and live interruption timing still need measurement. [Direct USB transfer](QC_WIRE_SPEC.md#can-a-whole-preset-travel-over-usb) has an offline encoder and decoder. The desk uses the established save path.
+- [Direct USB transfer](QC_WIRE_SPEC.md#can-a-whole-preset-travel-over-usb) replaced two silent working grids on CorOS 4.1.1. The desk can use this path on a cache miss and saves through the existing verified workflow. End-to-end latency, the sound of real models and live interruption timing still need measurement.
 - A receipt confirms the last verified write. Retry checks the destination and name. External changes that keep the same slot and name could still go undetected.
 - The desk retains the current listen and its Shape check. A longer history by scene and calibration, a direct sustain test, and validating proposed changes on held-out takes are still open. [What should change when I play?](TRANSFORMATIONS.md) describes the research direction.
 - Follow-up rounds keep the whole-song request, scene, knobs and applicable evidence. A single sound for an entire song remains valid. Proving whether proposed song parts sound distinct needs measurements.

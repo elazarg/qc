@@ -99,7 +99,9 @@ $lab = '.\.venv\Scripts\python.exe'
 
 ### Bring a single preset into History
 
-If you have an individual `BinaryPreset` protobuf (`.pb`), run this from the repository root with the path to your copy.
+For a preset already on the unit, choose **Sounds → Work on this**. Tone Lab keeps the original on A and puts an editable copy on B. On CorOS 4.1.1 the desk can reuse the native grid over USB when it needs to build the same sound.
+
+For a trusted individual `BinaryPreset` protobuf (`.pb`), run this from the repository root with the path to your copy.
 
 ```powershell
 .\.venv\Scripts\python.exe -m lab qc-api preset-file "C:\path\to\sound.pb" --schema 4.1 --keep
@@ -107,7 +109,9 @@ If you have an individual `BinaryPreset` protobuf (`.pb`), run this from the rep
 
 This works offline. Open **History** to try the new sound, then use **Save to QC** to put it in a free slot. Omit `--keep` to inspect only. Add `--simulated` for the simulated desk's History. Keep exported presets and command output private.
 
-The sound contains the parts of the chain Tone Lab understands. Referenced IRs and captures must already be available on the unit. The source file remains unchanged. Whole backups use a different format. See the [USB findings](docs/QC_WIRE_SPEC.md#can-a-whole-preset-travel-over-usb) for what is known about direct transfer.
+When `native_grid_kept` is true, Tone Lab saved a native grid in its private `grids` folder. The desk prefers a verified cache hit. Otherwise it can send an unchanged compatible grid in one USB update to the existing **Tone Lab Preview** slot. It disconnects the inputs and checks the full response before connecting anything. The update changes the working sound. **Save to QC** writes a named preset to a free slot.
+
+Edited sounds, combined A/B grids and unsupported files still have the ordinary builder. Preset identity, MIDI messages and tempo stay out of the imported sound. Referenced IRs and captures must already be on the unit. The source file remains unchanged. Whole backups use a different format. See the [USB findings](docs/QC_WIRE_SPEC.md#can-a-whole-preset-travel-over-usb) for limits and timings.
 
 ## Installation
 

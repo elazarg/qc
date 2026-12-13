@@ -119,6 +119,12 @@ class SimUnit:
         self.dirty = False
         self.scene = 0
 
+    def update_working_preset(self, preset):
+        """CorOS 4.1.1 clears the working name and marks the slot dirty without saving it."""
+        self._write("update_working_preset")
+        self.working = deepcopy(preset)
+        self.working.name = ""
+
     def write_preset_file(self, folder_key, position, name, binary_preset=None):
         self._write("save", folder_key, position, name)
         grid = deepcopy(self.working)

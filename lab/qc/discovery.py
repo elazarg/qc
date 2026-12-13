@@ -78,7 +78,7 @@ def dependencies(chain):
     return references
 
 
-def preset_file(path, schema):
+def preset_file(path, schema, *, keep_grid=None):
     """Decode an exported BinaryPreset protobuf without altering the copy."""
     if path.suffix.lower() != ".pb":
         raise ValueError("Choose an exported BinaryPreset .pb file.")
@@ -96,6 +96,10 @@ def preset_file(path, schema):
         from lab.qc.wire_spec import recall_preview
 
         result["offline_update"] = recall_preview(parsed)
+        if keep_grid is not None:
+            from lab.qc import native
+
+            result["native_grid_kept"] = native.keep(keep_grid, parsed)
     return result
 
 

@@ -84,11 +84,11 @@ The second recording used one elevated worker for the entire batch. It reconstru
 
 ## Can a whole preset travel over USB?
 
-**Selecting a saved preset already takes one position update.** The open question is how to load an arbitrary preset from the computer without rebuilding its blocks. There is a promising editor message for that, and a separate way to ask for a copy of a file already on the unit.
+**Yes. On CorOS 4.1.1 one `RecallPreset.UPDATE` replaced the working grid over USB.** Selecting a preset already saved on the unit uses a position update. Saving the working grid to a slot uses a separate file command.
 
 ### What the editor can construct
 
-Offline inspection of Cortex Control 4.1.0 on Windows found the serialized 4.1 `ProductionAutomation.proto` and `Preset.proto` descriptors byte for byte in the installed application. The comparison used the descriptors in the project's pinned SDK. There are three direct `BinaryPreset` fields among those command messages. The table separates observations from static evidence. No device session was used for this investigation.
+Offline inspection of Cortex Control 4.1.0 on Windows found the serialized 4.1 `ProductionAutomation.proto` and `Preset.proto` descriptors byte for byte in the installed application. The comparison used the descriptors in the project's pinned SDK. There are three direct `BinaryPreset` fields among those command messages. The table separates editor evidence from the subsequent hardware checks.
 
 | Message | Evidence | What it establishes |
 |---|---|---|
@@ -96,23 +96,32 @@ Offline inspection of Cortex Control 4.1.0 on Windows found the serialized 4.1 `
 | 1 `Grid.UPDATE`, field 3 `preset` | Captured edits and [SDK observations](https://github.com/lexasoft123/qc-mcp/blob/main/CLAUDE.md) | Applies changes to the current grid. Sending a populated grid can leave old blocks in place. |
 | 4 `File.CREATE` | Captured saves | Commits the working preset to the named destination. The observed request has no embedded preset. The pinned transport accepts a `binary_preset` argument here but does not use it to upload a grid. |
 | 4 `File`, field 8 `preset_payload` | Editor sender methods for adding and modifying plug-in presets accept a `BinaryPreset`. Ordinary user-file methods have different arguments. | A binary payload exists in this family. Using it to install an arbitrary user preset remains unproved. |
-| 15 `RecallPreset.UPDATE`, field 3 `preset` | The editor's `RecallPresetMessageSender::updatePreset` constructs an update with the supplied `BinaryPreset`, a request ID and no `reason` field. | Best candidate for changing the working preset in one logical request. The message has no destination slot. Whole replacement, persistence, supported dependencies and firmware acceptance are all unverified. |
+| 15 `RecallPreset.UPDATE`, field 3 `preset` | The editor's `RecallPresetMessageSender::updatePreset` constructs an update with the supplied `BinaryPreset`, a request ID and no `reason` field. | Two hardware checks confirmed replacement. The message has no destination slot. The new grid was dirty, its working name was empty, and recalling the saved slot discarded the edit. |
 | 4 `File.COPY`, `MOVE` and `SWAP` | Editor methods for user files construct actions 5, 4 and 8 respectively. The schema has `folder` and `to_folder`. Command 57 `BulkOperation` also has source and destination fields. | Copying an existing preset on the unit may avoid a rebuild. Exact addressing, collision handling and the role of bulk operations need a trace. |
 | 40 `LocalBackup` | Editor chunk sender and installer, with `backup_json`, `is_last_chunk`, `can_apply_backup` and `applied_backup` in the schema | A separate whole-device operation. [Neural DSP's manual](https://neuraldsp.com/manual/quad-cortex) says applying a local backup replaces current content. Keep restore out of single-preset workflows. |
 
 The distinction between an absent reason, `OTHER` (0), `UNDO` (1) and `SAVE` (2) matters. The [SDK notes](https://github.com/lexasoft123/qc-mcp/blob/main/CLAUDE.md) report a hang on an empty slot with `reason=SAVE`. Tone Lab never sends that operation.
 
-### What Tone Lab can do now
+### Hardware checks on CorOS 4.1.1
 
-`qc-api preset-file` parses a standalone `BinaryPreset` file. For 4.1 it also constructs the editor-shaped command 15 in memory, frames it into HID reports, and decodes those reports again. The summary includes the payload size, report count, reason presence and `sent: false`. [Tests](../tests/test_lab_wire_spec.py) compare the complete decoded protobuf to the original, including fields outside Tone Lab's sound model. There is no transport in this code path.
+Both checks used the existing Tone Lab build slot. The bench recorded the original position, scene, clean state and preset before moving. It restored that selection and checked the result afterwards. Neither check issued a file write or a backup operation.
 
-`--keep` writes a new sound to History from the supported chain. The source file stays intact. The desk can then play or save that sound through the existing guarded engine. This path does not transfer external IR or capture files, preserve arbitrary preset metadata or unpack backup containers. A save can now use a matching sound already on the unit or a verified cache recall. On a miss it builds once, then writes and verifies the final slot.
+1. Two silent grids had disjoint Gain blocks and different labels. The update replaced the two-block grid with the one-block grid. The reply matched the request ID. Three independent preset reads showed the old blocks gone and the requested labels present. The first read completed about 0.83 seconds after starting the checks for the update.
+2. The ordinary builder created a disconnected two-block grid with eight distinct gain values, scene bypass, labels and a footswitch assignment. After reading the resulting `.pb` back from disk, the loader applied it over the original build preset. An independent read matched the entire outgoing protobuf with only `name` set to the empty string. The unit reported unsaved edits. Recalling the build slot returned the previous saved preset intact and clean.
 
-### How to resolve the remaining uncertainty
+The second load took **1.39 seconds** including checking the build preset, disconnecting its input, sending the update and reading it back. The incremental build and read took **8.44 seconds**. These are individual measurements on the same example. They exclude the initial directory lookup, slot recall, connecting a guitar, any audio measurement and saving.
 
-In a separately authorized session, capture the editor copying an existing preset to an empty test slot, then making a reversible change and undoing it. Inspect host-to-device messages separately from replies. `wire-trace` reports preset byte counts, chain counts, and reason presence without printing names or parameter values by default. A full preset arriving **from** the unit after saving proves only that it returned one.
+### How the desk uses it
 
-Before enabling any direct upload, require evidence that an operation replaces the whole working preset. Use two made-up silent presets with disjoint blocks and different labels. Check the correlated response and independently read back the grid, missing blocks, routes, assignments, scene values and names. Check the destination again after a normal save and recall. Stop on a player selection, leave the original preset intact, and keep all captures private.
+`qc-api preset-file` previews a 4.1 message offline. [Wire tests](../tests/test_lab_wire_spec.py) compare the decoded protobuf to the complete source. With `--keep`, the supported chain enters History. [Native grid storage](../lab/qc/native.py) keeps eligible grid fields privately under `grids/`, keyed by the exact chain including labels, routes and levels. The engine can also keep a grid from the confirmed read of an existing preset. A damaged local file is left intact.
+
+The desk checks the on-unit cache first. For a build, the [guarded unit](../lab/qc/unit.py) requires firmware 4.1.1, an existing named build slot, an unchanged sound and a complete compatible grid. It uses the build preset's identity, strips imported MIDI and file metadata, and keeps the build preset's tempo. It checks every stored output level, disconnects all inputs before replacement, and uploads with the inputs still disconnected. The loader requires a matching acknowledgement and a fresh request-matched read of the entire expected preset. An uncertain update stops the job before routing or saving.
+
+The ordinary builder handles edited sounds, other versions, partial grids, plug-ins, external IRs and captures, and blocks such as loopers or FX returns. An import does not install dependencies or unpack a backup. [Simulator tests](../tests/test_lab_native.py) cover the import, silent load, separate save, selection changes and failed verification.
+
+### Remaining questions
+
+The save and recall sequence after a direct update still needs a hardware check in an empty destination. Verify asset references, split paths, broader model combinations and actual audio separately. For file copying, trace the editor copying an existing preset to an empty slot. Inspect host-to-device messages separately from replies. A full preset arriving from the unit after a save proves only that it returned one.
 
 ## Coverage and collecting a single batch
 

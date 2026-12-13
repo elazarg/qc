@@ -31,7 +31,7 @@ class WireSpecTest(unittest.TestCase):
         self.assertNotIn("values", events[0])
         self.assertEqual((events[1]["frame"], events[1]["last_frame"]), (1, 3))
 
-    def test_the_candidate_update_carries_the_whole_preset_and_leaves_reason_absent(self):
+    def test_the_update_carries_the_whole_preset_and_leaves_reason_absent(self):
         cls = protocol.message_class("RecallPreset", "4.1")
         preset = cls().preset
         preset.name = "Made up"

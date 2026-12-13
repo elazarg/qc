@@ -23,7 +23,7 @@ Use `inventory --details` locally for preset, IR and capture names and keys, inc
 
 An MCP client can start `.\.venv\Scripts\python.exe -m lab qc-api mcp` over stdio. Its resources are `qc://capabilities` and `qc://models`. Its tools are `get_snapshot`, `get_settings` and `preview_parameter`. Add `--simulated` to use the fake device, which also works with the other live discovery commands. Existing app actions for building, auditioning and reamping still use the guarded engine.
 
-The [single-preset import](../README.md#bring-a-single-preset-into-history) can also keep the supported chain locally. The 4.1 decoder reports an offline [complete-preset message preview](QC_WIRE_SPEC.md#can-a-whole-preset-travel-over-usb). Neither operation sends a command to the unit.
+The [single-preset import](../README.md#bring-a-single-preset-into-history) can keep the supported chain locally. The 4.1 decoder reports an offline [complete-preset message preview](QC_WIRE_SPEC.md#can-a-whole-preset-travel-over-usb). With `--keep`, `native_grid_kept` records whether the desk can reuse a private native grid. The CLI sends no command to the unit during import. Only the guarded engine can load the grid later.
 
 ## Evidence
 
@@ -35,6 +35,7 @@ The [single-preset import](../README.md#bring-a-single-preset-into-history) can 
 | Asset directory | The unit listed presets, IRs and captures. Existing code resolves local assets by key and keeps a private library. Directory entries can include folder links and factory or cloud items. [Asset decoding](../lab/qc/assets.py) |
 | Guarded edits | A synthetic Gain chain built in the verified scratch/cache path with inputs disconnected. Scene B read back in 0.20 s. A gain change produced a semantic parameter diff and a different fingerprint in a 1.43 s edit/read cycle. Reopening the slot gave back the saved chain. The original slot and scene were verified after closing the session. |
 | USB audio | Calibration returned a 5,350-sample USB round trip at 48 kHz, about 111 ms. The ordinary engine reamped a synthetic signal and returned its measurements. The original slot and scene were verified again. This check used USB rather than a physical input and provided no simultaneous live-monitoring evidence. |
+| Working preset over USB | On 4.1.1, `RecallPreset.UPDATE` with the reason omitted replaced all blocks and scene labels on a disconnected grid. A second test preserved eight gain values, scene bypass and a footswitch assignment. Independent reads matched every field except the cleared working name. Recalling the saved slot discarded the update. |
 | Export path | The offline decoder accepts a versioned BinaryPreset protobuf. A synthetic copy was read with its bytes preserved. Whole Cortex Control backup containers remain a separate format. |
 
 The legacy `inspect` CLI initially reproduced a native PortAudio shutdown crash. Deferring ASIO initialization to the first audio operation let `inspect` finish without loading the driver. Explicit calibration and synthetic reamping also completed separately.
@@ -44,7 +45,7 @@ The legacy `inspect` CLI initially reproduced a native PortAudio shutdown crash.
 - Cross-check the watcher against labeled changes made in Cortex Control and on the front panel, including IR selection and unsaved graph edits. The shared bench proved observation and disconnect handling. Its phase did not automate edits in the official editor.
 - Confirm expected event subscriptions and direct reads for MIDI and expression assignments, CPU, tuner and looper. Catalog schemas and passive events are early evidence for these families.
 - Run an asset round trip on disposable content, compare exports and backup manifests, and verify plugin availability on-device. Inventory and model metadata alone cannot establish these behaviors.
-- Extend hardware evidence to scene-specific assignments, split/mix routing, playback during manual changes, and an explicit saved-copy workflow. The first write check used the existing exclusive engine and its silent cache.
+- Extend hardware evidence to split/mix routing, playback during manual changes, and saving then recalling a directly loaded copy. The first write check used the existing exclusive engine and its silent cache.
 - Expose guarded write intents to the CLI or agents after testing the handoff against real intervening edits. The preview fingerprint does not authorize a write. Cortex Control and Tone Lab still take turns when the app needs to write, and the CLI and MCP currently require the desk to release the device before observing it.
 
 The complete implementation and promotion criteria are in the [discovery plan](QC_API_PLAN.md). Raw traces from this run are private.
