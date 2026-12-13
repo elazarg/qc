@@ -8,6 +8,7 @@ import unittest
 from google.protobuf.descriptor_pb2 import FileDescriptorSet
 from qc_mcp import protocol
 
+from lab.qc import descriptors
 from lab.qc.wire_spec import decode_rows, recall_reports, schema
 
 
@@ -95,6 +96,7 @@ class EditorSchemaTest(unittest.TestCase):
         spec = schema("4.1", editor=self.editor)
         self.assertEqual(spec["source"]["sender_methods"], {"SceneCopy": ["copyScene"]})
         self.assertEqual(spec["summary"]["commands_with_methods"], 1)
+        self.assertNotIn("senders", spec)
         self.assertNotIn("traffic", spec)
 
     def test_the_export_round_trips_both_files_and_indexes_the_command_enum(self):
@@ -199,3 +201,59 @@ class EditorSchemaTest(unittest.TestCase):
         self.trace.write_text('\n{"private": "some value"}', encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "line 2 of fake.jsonl"):
             schema("4.1", traces=[self.trace])
+
+
+class SenderMapTest(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+
+        # Use the SDK descriptors in memory. No installed executable or USB device is needed.
+        files = descriptors._bundled("4.1")
+        source = {"sha256": descriptors.CONTROL_4_1_0, "sender_methods": {}}
+        with patch.object(descriptors, "extract", return_value=(files, source)):
+            self.spec = schema("4.1", editor="synthetic")
+        self.senders = self.spec["senders"]
+
+    def test_every_sender_path_resolves_against_the_matching_command(self):
+        self.assertEqual(self.spec["summary"]["mapped_senders"], 163)
+        self.assertEqual(len({entry["command_id"] for entry in self.senders.values()}), 41)
+        for key, entry in self.senders.items():
+            with self.subTest(method=key):
+                command = self.spec["commands"][entry["command_id"]]
+                self.assertEqual(command["name"], key.split(".")[0])
+                fields = self.spec["messages"][command["message"]]
+                self.assertEqual(bool(entry["actions"]), any(f["name"] == "action" for f in fields))
+                self.assertLessEqual(set(entry["actions"]), self.spec["transport"]["actions"].keys())
+                self.assertGreater(int(entry["sender_rva"], 16), 0)
+                self.assertGreater(int(entry["writer_rva"], 16), 0)
+                self.assertTrue(entry["fields"])
+                for path, tags in entry["fields"].items():
+                    current = fields
+                    names = []
+                    for tag in tags:
+                        field = next(f for f in current if f["id"] == tag)
+                        names.append(field["name"])
+                        current = self.spec["messages"].get(field.get("message"))
+                    self.assertEqual(".".join(names), path)
+
+    def test_scene_swap_is_an_update_and_the_file_swap_is_a_distinct_action(self):
+        copy = self.senders["SceneCopy.copyScene"]
+        self.assertEqual(copy["actions"], ["UPDATE"])
+        self.assertEqual(copy["fields"], {"from_index": [3], "to_index": [4], "is_swap": [5]})
+        self.assertEqual(self.senders["File.swapUserFiles"]["actions"], ["SWAP"])
+        self.assertEqual(self.senders["File.copyUserFiles"]["fields"]["folder.files.key"], [4, 7, 1])
+        self.assertEqual(self.senders["File.copyUserFiles"]["fields"]["to_folder.files.index"], [5, 7, 2])
+
+    def test_the_plugin_and_ir_payloads_are_separate_from_a_user_save(self):
+        plugin = self.senders["File.modifyPluginPreset"]
+        self.assertEqual(plugin["actions"], ["CREATE"])
+        self.assertEqual(plugin["fields"]["preset_payload"], [8])
+        self.assertEqual(self.senders["File.addLocalImpulseResponse"]["fields"]["ir_payload"], [7])
+        self.assertNotIn("preset_payload", self.senders["File.addUserFile"]["fields"])
+
+    def test_a_shared_builder_and_a_command_without_action_are_unambiguous(self):
+        self.assertEqual(self.senders["DefaultParameters.getParametersMessageBuilder"]["actions"],
+                         ["CREATE", "UPDATE"])
+        self.assertEqual(self.senders["GridMove.moveModels"]["actions"], [])
+        self.assertNotIn("senders", schema("4.1"))
+        self.assertNotIn("senders", schema("4.0"))

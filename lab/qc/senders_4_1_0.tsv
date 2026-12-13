@@ -1,0 +1,164 @@
+family	method	actions	paths	note	sender_rva	writer_rva
+Grid	addModel	UPDATE	preset.chains.models.hash		1c31080	1c30f10
+Grid	clearNotifyFlag	UPDATE	preset.chains.models.notify_flag		1c30b10	1bd44f0
+Grid	removeModel	DELETE	preset.chains.row preset.chains.models.column	DELETE addresses the model by its row and column.	1c30d50	1bd43a0
+Grid	removeStompMode	DELETE	preset.stomp_mode_assignments	Uses a targeted DELETE with a stomp assignment.	1c32a20	1c328c0
+Grid	sendVirtualDevicePresetMessage	UPDATE	preset.chains.models.hash model_preset_to_load control_is_auditioning	Sets control_is_auditioning to true and carries a model preset selector.	1c2bbd0	1c2b960
+Grid	updateAuditioningModel	UPDATE	preset.chains.models		1c2fc80	1c2f8b0
+Grid	updateExpressionAssignment	UPDATE	preset.chains.models.params.expression preset.chains.models.params.expression_min preset.chains.models.params.expression_max		1c2d4e0	1c2d330
+Grid	updateExpressionBypassAssignment	UPDATE	preset.chains.models.bypass_expression		1c2d190	1c2d010
+Grid	updateExpressionBypassInfoAssignment	UPDATE	preset.chains.models.expression_bypass_info		1c2ce60	1c2cce0
+Grid	updateExpressionSoloMuteAssignment	UPDATE	preset.chains.output_control.bypass_expression		1c2cb50	1c2ca20
+Grid	updateExpressionSoloMuteInfoAssignment	UPDATE	preset.chains.output_control.expression_bypass_info		1c2c890	1c2c750
+Grid	updateInput	UPDATE	preset.chains.in_portid		1c31d70	1bd3be0
+Grid	updateInputParameter	UPDATE	preset.chains.input_control.params.param_values		1c2e3b0	1c2e1f0
+Grid	updateInputParameterSceneMode	UPDATE	preset.chains.input_control.params.scene_mode		1c2e650	1c2e530
+Grid	updateMixerParameter	UPDATE	preset.chains.mixer.params.param_values		1c2e970	1c2e7c0
+Grid	updateMixerParameterSceneMode	UPDATE	preset.chains.mixer.params.scene_mode		1c2ec10	1c2eaf0
+Grid	updateModel	UPDATE	preset.chains.models model_preset_to_load		1c308b0	1c2fe00
+Grid	updateModelBypass	UPDATE	preset.bypass		1c313f0	1c31250
+Grid	updateOutput	UPDATE	preset.chains.out_portid		1c31b30	1bd3d30
+Grid	updateOutputParameter	UPDATE	preset.chains.output_control.params.param_values		1c2dde0	1c2dc20
+Grid	updateOutputParameterSceneMode	UPDATE	preset.chains.output_control.params.scene_mode		1c2e080	1c2df60
+Grid	updateParameter	UPDATE	preset.chains.models.params.param_values		1c2f4c0	1bd4920
+Grid	updateParameterSceneMode	UPDATE	preset.chains.models.params.scene_mode		1c2f740	1bd47a0
+Grid	updateSingleStompLabel	UPDATE	preset.single_stomp_labels		1c32330	1c32190
+Grid	updateSplitControlPoints	UPDATE	preset.chains.split_control_points		1c31680	1bd4030
+Grid	updateSplitMixBypass	UPDATE	preset.chains.splitBypass		1c318f0	1bd3e80
+Grid	updateSplitterParameter	UPDATE	preset.chains.combined_splitter.params.param_values	Uses the combined splitter control.	1c2ef10	1c2ed90
+Grid	updateSplitterParameterSceneMode	UPDATE	preset.chains.combined_splitter.params.scene_mode	Uses the combined splitter control.	1c2f1c0	1c2f0a0
+Grid	updateStompBehaviour	UPDATE	preset.stomp_is_momentary		1c31fe0	1bd3a60
+Grid	updateStompLabel	UPDATE	preset.stomp_labels		1c326d0	1c32530
+Grid	updateStompMode	UPDATE	preset.stomp_mode_assignments		1c32c80	1bd3610
+Grid	updateTempoParameter	UPDATE	preset.tempoProgramData.params.param_values		1c2dab0	1c2d900
+Grid	updateTempoParameterSceneMode	UPDATE	preset.tempoProgramData.params.scene_mode		1c2d7a0	1c2d670
+SetlistPosition	updateDownloadsSetlist	UPDATE	is_downloads key_in_downloads	Sets is_downloads to true and selects a file by key.	1c423a0	1bcd620
+SetlistPosition	updatePluginsSetlist	UPDATE	folder_key key_in_plugin_folder is_plugin	Sets is_plugin to true and includes the folder and file keys.	1c42170	1bcd740
+SetlistPosition	updateSetlist	UPDATE	position folder_key is_factory	Selects the stored preset by folder, zero-based position and factory flag in the captured edits.	1c42730	1c42590
+IOSettings	loadIOPreset	UPDATE	preset_to_load		1c36560	1c36260
+IOSettings	recalibrateExpPedal	UPDATE	settings.exp_port.exp_port_id settings.exp_port.calibrating		1c36aa0	1bd1a50
+IOSettings	sendPortSettingsUpdateMessage	UPDATE	settings		1c36880	1c36760
+IOSettings	updateIOHPFeed	UPDATE	settings		1c36e90	1c36b40
+IOSettings	updateIOSettings	UPDATE	xlr1_2_linked settings		1c384c0	1bd04c0
+File	addLocalImpulseResponse	CREATE	type ir_payload folder.key folder.is_factory folder.files.name folder.files.date	Sets type to 1 and is_factory to false. The writer copies a local file buffer into ir_payload and adds the name and date. Accepted audio formats remain unknown.	1c3b9f0	1c3b150
+File	addPluginPreset	CREATE	type folder.key folder.is_plugin folder.is_factory folder.files.name folder.files.date preset_payload	Sets type to 0 and is_plugin to true. The payload goes through the plug-in folder path.	1c3ae70	1bd0280
+File	addUserFile	CREATE	type folder.key folder.is_factory folder.files	The writer uses optional file metadata. In the two original editor captures, both saves used the working grid and omitted preset_payload.	1c3dd30	1bcf100
+File	addUserFolder	CREATE	type folder.key folder.parent_key folder.name		1c3e9e0	1bce9f0
+File	copyUserFiles	COPY	type folder.key folder.is_factory folder.files.key to_folder.key to_folder.files.index	Pairs source keys with destination indices in order up to the shorter list. With no indices, the other branch processes every key. The destination index can be omitted.	1c3c330	1c3c0b0
+File	duplicateUserFolder	COPY	type folder.key folder.is_factory	Uses COPY on the source folder. The builder does not populate to_folder.	1c3e660	1bcebb0
+File	editUserFolder	UPDATE	type folder.key folder.name		1c3e380	1bced80
+File	modifyPluginPreset	CREATE	type folder.key folder.is_plugin folder.is_factory folder.files.name folder.files.date folder.files.key preset_payload	Uses the same CREATE action and plug-in payload builder as addPluginPreset, then sets a file key.	1c3ab40	1c3a7e0
+File	moveUserFiles	MOVE	type folder.key folder.files.key to_folder.key to_folder.files.index	Pairs keys and indices up to the shorter list. An empty index list yields no pairs. A selector can suppress the index.	1c3c840	1bcfb10
+File	readFolders	READ	omit_factory_content	The caller can omit factory content. The startup directory read streamed multiple replies without a request ID.	1c3ec00	1bce8b0
+File	removeDownloadsFiles	DELETE	type folder.key folder.is_downloads folder.files.key	Sets the source folder's downloads flag.	1c3bdd0	1bcfed0
+File	removeUserFile	DELETE	type folder.key folder.files.key		1c3d1e0	1bcf730
+File	removeUserFolder	DELETE	type folder.key delete_from_library		1c3e070	1bcef20
+File	swapUserFiles	SWAP	type folder.key folder.is_factory folder.files.key to_folder.key to_folder.files.index	Sets type to 0 and the source factory flag to false. The source entry carries a key and the destination entry carries an index.	1c3cde0	1c3cb90
+File	updateUserFile	UPDATE	type folder.key folder.files.key	The writer accepts file metadata for each source key. It does not set preset_payload.	1c3d900	1bcf330
+Tuner	updateEnabledState	UPDATE	enable_meter		1c29c90	1bd5e90
+Tuner	updateFrequency	UPDATE	frequency		1c299c0	1bd5fd0
+Tuner	updateInputPort	UPDATE	input_port_id		1c29b20	1bd5f30
+Tuner	updateMute	UPDATE	mute		1c29850	1bd6070
+MIDISettings	updateMidiMessages	UPDATE	preset_load_messages general_midi_messages		1c26e30	1c26c20
+GeneralSettings	factoryReset	UPDATE	factory_reset		1c33cd0	1bd2d90
+GeneralSettings	ignoreDuplicatePC	UPDATE	ignore_duplicate_pc		1c35450	1bd2290
+GeneralSettings	resetSettings	UPDATE	reset_settings		1c33e20	1bd2cf0
+GeneralSettings	resetWifiNetworks	UPDATE	reset_wifi_networks		1c33f70	1bd2c50
+GeneralSettings	sendPowerOptionMessage	UPDATE	power_option		1c32e30	1bd3570
+GeneralSettings	updateCloudDomain	UPDATE	cloud_domain		1c34a40	1bd26f0
+GeneralSettings	updateDimmedLedBrightness	UPDATE	dimmed_led_brightness		1c35cf0	1bd1ed0
+GeneralSettings	updateDimmedLedEnablePresetModeData	UPDATE	enable_preset_dimmed		1c35b80	1bd1f70
+GeneralSettings	updateDimmedLedEnableSceneModeData	UPDATE	enable_scene_dimmed		1c35a10	1bd2010
+GeneralSettings	updateDimmedLedEnableStompModeData	UPDATE	enable_stomp_dimmed		1c358a0	1bd20b0
+GeneralSettings	updateDownloadDestination	UPDATE	download_destination_folders		1c33450	1bd31c0
+GeneralSettings	updateDynamicLatencyCompensation	UPDATE	enable_dynamic_delay_compensation		1c33890	1bd2f70
+GeneralSettings	updateGigviewStompAccessEnabled	UPDATE	gig_view_stomp_access_enabled		1c348d0	1bd2790
+GeneralSettings	updateGlobalBypassCab	UPDATE	global_bypass_cab		1c34750	1bd2830
+GeneralSettings	updateGlobalBypassIr	UPDATE	global_bypass_ir		1c344e0	1bd29a0
+GeneralSettings	updateHoldTiming	UPDATE	hold_timing		1c34110	1bd2bb0
+GeneralSettings	updateInternetConnectionCheck	UPDATE	disable_internet_connection_check	The writer copies the Boolean directly to the negatively named disable flag.	1c33180	1bd33b0
+GeneralSettings	updateLedBrightness	UPDATE	led_brightness		1c35e60	1bd1e30
+GeneralSettings	updateLooperLockMode	UPDATE	atma_looper_lock_mode		1c34bb0	1bd2650
+GeneralSettings	updateLooperStompAssignments	UPDATE	looper_stomp_assignments		1c33000	1bd3470
+GeneralSettings	updateMasterVolumeKnobAssignment	UPDATE	master_volume_assignment		1c33710	1bd3010
+GeneralSettings	updateMidiChannel	UPDATE	midi_channel		1c355c0	1bd21f0
+GeneralSettings	updateMidiClockIn	UPDATE	midi_clock_in_enabled		1c35170	1bd23d0
+GeneralSettings	updateMidiClockOut	UPDATE	midi_clock_out		1c352e0	1bd2330
+GeneralSettings	updateMidiOverUSB	UPDATE	midi_over_usb		1c35730	1bd2150
+GeneralSettings	updatePowerButtonSensitivity	UPDATE	power_button_sensitivity		1c34280	1bd2b10
+GeneralSettings	updatePowerOnMode	UPDATE	atma_power_mode		1c34d20	1bd25b0
+GeneralSettings	updateSceneBypassBehaviour	UPDATE	scene_block_bypass		1c34e90	1bd2510
+GeneralSettings	updateScreenAndVolumeLock	UPDATE	lock_screen_and_volume_knob		1c35000	1bd2470
+GeneralSettings	updateScreenBrightness	UPDATE	screen_brightness		1c35fc0	1bd1d90
+GeneralSettings	updateStompModeAutoAssignToBypass	UPDATE	stomp_mode_auto_assign		1c33b70	1bd2e30
+GeneralSettings	updateSwapTunerTempoAssignment	UPDATE	swap_tempo_tuner_access		1c33a00	1bd2ed0
+GridMove	moveModels		move.from_row move.from_col move.to_row move.to_col move.is_drop grid.rows.modelIds	The captured drag sent the pre-move model IDs and a move with is_drop set. There is no action tag.	1c2b410	1c2b230
+Scene	updateSelectedScene	UPDATE	selected_scene		1c41e10	1bcd8f0
+Mode	updateMode	UPDATE	mode		1c43070	1bcd0c0
+Mode	updateModes	UPDATE	available_modes		1c42da0	1bcd220
+Mode	updatePage	UPDATE	atma_page		1c42f10	1bcd160
+RecallPreset	updatePreset	UPDATE	preset	The caller supplies the full working preset and asks for a request ID. It leaves reason absent. Saving to a slot is separate.	1c42a50	1bcd3d0
+MasterVolume	updateVolume	UPDATE	volume		1c40e60	1bcddc0
+CloudLogin	login	CREATE	username token		1c44730	1c44410
+DefaultParameters	getParametersMessageBuilder	CREATE UPDATE	row column	Two callers supply coordinates with CREATE or UPDATE. The recorded startup READ follows another path. No bulk default download has been verified.	1c417b0	1bcdac0
+RecentsFavorites	getFavoritesMessageBuilder	CREATE DELETE	is_favorites type items	Sets is_favorites to true. The list READ uses a separate path.	1c439d0	1bccd40
+UndoRedo	redo	UPDATE	redo	Sets redo to true.	1c43cd0	1bccc60
+UndoRedo	undo	UPDATE	undo	Sets undo to true.	1c43e10	1bccbd0
+SceneCopy	copyScene	UPDATE	from_index to_index is_swap	Both copy and swap use UPDATE. The third argument selects swap. The writer forwards both indices unchanged.	1c27440	1bd6910
+SceneLabel	updateLabel	UPDATE	index label	The index and text are passed through. The label length limit remains unknown.	1c27220	1bd69f0
+ShowGigView	updateVisibility	UPDATE	show		1c43470	1bccf90
+ShowTuner	updateVisibility	UPDATE	show		1c29ec0	1bd5e00
+ProductForward	sendCloudForwardResponse	UPDATE	cloud_request_id response		1c28660	1c284b0
+BackupsForward	sendBackupChunk	UPDATE	backups_request_id response		1c28d40	1c28c20
+BackupsForward	sendCloudForwardResponse	UPDATE	backups_request_id response		1c290b0	1c28f00
+LogsForward	sendCloudForwardResponse	UPDATE	logs_request_id response		1c28a10	1c288a0
+GlobalTempo	updateParameter	UPDATE	params	The two captured tempo edits omitted the request ID.	1c41bd0	1bcd990
+NeuralCapture	loadCabsimPreset	UPDATE	model_ab_preset		1c25260	1c24f60
+NeuralCapture	showDialog	UPDATE	try_to_show_dialog show_dialog	One branch sets try_to_show_dialog and the other sets show_dialog.	1c26a60	1bd6c50
+NeuralCapture	showDialogFailReason	UPDATE	show_dialog_fail_reason		1c26880	1bd6d20
+NeuralCapture	toggleABModels	UPDATE	toggle_ab_model		1c262c0	1bd7050
+NeuralCapture	toggleCabsim	UPDATE	model_ab_bypass		1c25d90	1bd7200
+NeuralCapture	updateCabIRParameter	UPDATE	model_ab		1c25c10	1c25a90
+NeuralCapture	updateCabsimModel	UPDATE	model_ab		1c25930	1bd7330
+NeuralCapture	updateIRParameter	UPDATE	model_ab		1c25680	1c25440
+NeuralCapture	updateInfo	UPDATE	save_info		1c260f0	1c25f30
+NeuralCapture	updatePort	UPDATE	parameters		1c26490	1bd6f60
+NeuralCapture	updateState	UPDATE	state		1c26600	1bd6ec0
+GridModelMeter	getMeterMessageBuilder	CREATE DELETE	row column	Both callers select a row and column. The two editor traces show default or absent actions and DELETE.	1c2b620	1bd5660
+GlobalEQ	loadGlobalEQPreset	UPDATE	model_preset_to_load		1c40890	1c40590
+GlobalEQ	updateBypass	UPDATE	bypassed		1c40c20	1bcde60
+GlobalEQ	updateParameter	UPDATE	parameters		1c40aa0	1bcdf00
+LocalBackup	install	UPDATE	can_apply_backup	Sets can_apply_backup to true. The writer does not set applied_backup. The full restore sequence remains unverified.	1c29490	1bd61b0
+LocalBackup	sendBackupChunk	UPDATE	backup_json is_last_chunk	The writer sets is_last_chunk explicitly and includes backup_json when a string is supplied.	1c29320	1bd6240
+CloudBackup	getMessageBuilder	CREATE UPDATE DELETE COPY	backups		1c278b0	1c276b0
+ProcessDownloadsQueue	updateDownloadsFolder	UPDATE	type		1c2a060	1bd5d60
+CloudProduct	deleteProducts	DELETE	type product_keys		1c2a670	1bd5b70
+CloudProduct	downloadProducts	DOWNLOAD	type product_keys to_folder to_indices		1c2ae00	1c2ac50
+CloudProduct	readCloudTransferState	READ	cloud_transfer_state	Explicitly attaches an empty transfer-state message.	1c2b040	1bd5800
+CloudProduct	uploadProducts	UPLOAD	type product_keys from_folder		1c2a9f0	1c2a870
+Confirmation	sendConfirmationMessage		confirmation_id response		1c436c0	1bccef0
+SceneColor	updateColor	UPDATE	index color	The writer copies an unsigned 32-bit value. Its color encoding remains unknown.	1c27000	1bd6ae0
+SuspendConnection	updateSuspendState		suspend		1c296c0	1bd6110
+PinnedModels	getCaptureMessageBuilder	CREATE DELETE	captures		1c411a0	1bcdc30
+PinnedModels	getModelMessageBuilder	CREATE DELETE	models		1c41350	1bcdb60
+GigViewButton	updatePressedState	UPDATE	button_index pressed		1c432c0	1bcd020
+License	removeLicenseNewMarker	DELETE	new_plugin_ids		1c44050	1bccb20
+Updater	sendUpdaterMessage	UPDATE	command		1c3eda0	1bce810
+UpdaterForward	sendResponseChunk	UPDATE	updater_request_id response		1c282b0	1c28180
+NeuralCapture2	loadCabsimPreset	UPDATE	cabsim_model_preset		1c23390	1c23090
+NeuralCapture2	sendJobId	UPDATE	job_id		1c23900	1bd7e20
+NeuralCapture2	showDialog	UPDATE	open_dialog		1c24d50	1bd7700
+NeuralCapture2	startFromScratch	UPDATE	start_from_scratch		1c23530	1bd8060
+NeuralCapture2	toggleABModels	UPDATE	state		1c24a00	1bd7890
+NeuralCapture2	toggleCabsim	UPDATE	cabsim_bypass		1c24440	1bd7a40
+NeuralCapture2	updateCabIRParameter	UPDATE	cabsim		1c242c0	1c24140
+NeuralCapture2	updateCabsimModel	UPDATE	cabsim		1c23fe0	1bd7b70
+NeuralCapture2	updateIRParameter	UPDATE	cabsim		1c23d40	1c23af0
+NeuralCapture2	updateInfo	UPDATE	save_info		1c247a0	1c245e0
+NeuralCapture2	updatePort	UPDATE	parameters		1c24bd0	1bd77a0
+NeuralCapture2	updateState	UPDATE	state		1c23680	1bd7fc0
+ModelPreset	createModelPreset	CREATE	presets create_from_row create_from_column create_from_hash	The source selector can specify row and column or a model hash.	1c3fd50	1bce310
+ModelPreset	deleteModelPreset	DELETE	presets		1c3f9d0	1bce4b0
+ModelPreset	readCurrentModelPreset	READ	loaded_hash		1c40040	1bce1d0
+ModelPreset	sendSpecialPresetSubscriptionMessage	CREATE DELETE	loaded_row loaded_column loaded_hash loaded_capture_version	The caller selects CREATE or DELETE. The writer accepts optional coordinates, hash and capture version.	1c3f0a0	1bce730
+ModelPreset	updateModelPreset	UPDATE	presets		1c3f650	1bce650

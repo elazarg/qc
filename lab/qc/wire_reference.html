@@ -25,7 +25,7 @@ nav{padding:0 10px 16px;scrollbar-width:thin}
 nav a{display:flex;align-items:center;padding:8px;border-radius:5px;gap:9px;color:var(--ink);font-size:14px;font-weight:500;overflow-wrap:anywhere}
 nav a:hover{background:var(--fog);text-decoration:none}
 nav a[aria-current]{background:#d7f2e9;color:#075547;font-weight:650}
-nav small{font:13px Consolas,monospace;color:var(--soft);min-width:20px;text-align:right}
+nav .family{display:block;color:var(--soft);font-size:12px;font-weight:400}nav small{font:13px Consolas,monospace;color:var(--soft);min-width:20px;text-align:right}
 .dot{margin-left:auto;border-radius:50%;width:8px;height:8px;flex:none;background:#d6dfe2}
 .seen{background:#168873}.partial{background:#c6812b}
 main{padding:26px clamp(18px,3vw,55px) 40px}
@@ -36,11 +36,15 @@ h3{font-size:16px;margin:26px 0 9px}
 code{font:14px/1.5 Consolas,monospace;overflow-wrap:anywhere}
 .table{overflow:auto}table{border-collapse:collapse;width:100%;text-align:left}
 td,th{border-bottom:1px solid var(--edge);padding:10px 12px}th{background:var(--fog);white-space:nowrap}
-td a{overflow-wrap:anywhere}td:first-child{color:var(--soft);font:14px Consolas,monospace;width:50px}
+td a{overflow-wrap:anywhere}td:first-child{white-space:nowrap;color:var(--soft);font:14px Consolas,monospace;width:50px}
 tbody tr:hover{background:#f7fbfa}
 .facts{align-items:stretch;gap:12px}.facts div{flex:1;min-width:205px;background:var(--fog);border-radius:7px;padding:12px 16px;font-size:14px}
 .facts span{display:block;color:var(--soft);font-size:13px;margin-top:5px;overflow-wrap:anywhere}
 .methods{display:flex;flex-wrap:wrap;gap:6px}.methods code{padding:3px 7px;border-radius:4px;background:var(--fog);color:var(--teal)}
+.methods a{font-weight:500}.methods a:hover code{background:#d7f2e9}
+.action{display:inline-block;border-radius:5px;padding:4px 9px;background:#d7f2e9;color:#075547;font:600 14px Consolas,monospace}
+.rules{padding:12px 16px;background:var(--fog);border-left:3px solid var(--teal);margin:18px 0}
+.location{font:13px Consolas,monospace;color:var(--soft)}
 details{margin-top:26px;border-top:1px solid var(--edge);padding-top:15px;color:var(--soft);font-size:14px}
 summary{cursor:pointer;color:var(--ink);font-weight:600}
 @media(min-width:801px){body{height:100vh;display:grid;grid-template-rows:auto auto minmax(0,1fr)}}
@@ -58,7 +62,8 @@ summary{cursor:pointer;color:var(--ink);font-weight:600}
 <aside>
 <div class="controls">
 <input aria-label="Search by name, field, sender method or command ID" type="search" id="query" placeholder="Find name, field, method or ID">
-<select aria-label="Browse" id="kind"><option>Commands</option><option>Messages</option><option>Enums</option></select>
+<select aria-label="Browse" id="kind"><option>Commands</option><option hidden id="senderChoice">Senders</option><option>Messages</option><option>Enums</option></select>
+<select aria-label="Sender action" id="action" hidden><option value="">All actions</option></select>
 <select aria-label="Traffic" id="filter"><option>All</option><option>Observed</option><option>Unseen</option><option>Incomplete</option></select>
 </div>
 <nav aria-label="Definitions" id="items"></nav>
@@ -69,7 +74,12 @@ summary{cursor:pointer;color:var(--ink);font-weight:600}
 <script>
 const el=id=>document.getElementById(id), spec=JSON.parse(el('source').textContent);
 const {messages,enums,commands,source,traffic,summary}=spec;
+const senders=spec.senders||{};
+el('senderChoice').hidden=!spec.senders;
 const clean=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+if(spec.senders){
+  el('action').innerHTML+=Object.keys(spec.transport.actions).map(a=>'<option>'+clean(a)+'</option>').join('')+'<option value="none">No action field</option>';
+}
 const short=s=>s.replace(/^cortex_protobuf_v2\./,'');
 const fmt=n=>n.toLocaleString('en-US');
 const roots=new Map(Object.entries(commands).filter(([,c])=>c.message).map(([id,c])=>[c.message,id]));
@@ -78,40 +88,86 @@ const captured=id=>traffic?.commands[id];
 const methods=id=>source.sender_methods?.[commands[id]?.name]||[];
 const partial=id=>Object.values(captured(id)||{}).some(s=>s.opaque||s.unknown_fields);
 const stats=[[summary.command_messages,'commands'],[summary.messages_with_fields,'messages with fields'],[summary.fields,'fields'],[summary.enums,'enums']];
+if(spec.senders)stats.splice(1,0,[summary.mapped_senders,'senders']);
 if(traffic)stats.push([traffic.summary.seen,'IDs observed'],[traffic.summary.unseen,'unseen'],[traffic.summary.observed_fields,'fields observed'],
   [traffic.summary.opaque,'opaque payloads'],[traffic.summary.with_unknown_fields,'with unknown fields']);
 el('stats').innerHTML=stats.map(([n,name])=>'<span><b>'+fmt(n)+'</b> '+name+'</span>').join('');
-el('version').textContent=source.kind+' · '+(spec.schema==='editor'?'Differs from SDK '+source.compared_with:'Schema '+spec.schema);
-const keys=[...Object.keys(messages),...Object.keys(enums)];
+el('version').textContent=source.kind+(source.editor_build?' '+source.editor_build:'')+' · '+(spec.schema==='editor'?'Differs from SDK '+source.compared_with:'Schema '+spec.schema);
+const keys=[...Object.keys(messages),...Object.keys(enums),...Object.keys(senders)];
 let active;
 function menu(){
   const kind=el('kind').value, q=el('query').value.trim().toLowerCase();
   el('filter').hidden=!traffic||kind!=='Commands';
+  el('action').hidden=kind!=='Senders';
+  el('query').placeholder=kind==='Senders'?'Find method, action or path':'Find name, field, method or ID';
   const filter=el('filter').hidden?'All':el('filter').value;
-  const choices=kind==='Commands'?[...roots.keys()]:Object.keys(kind==='Messages'?messages:enums).sort();
+  const types={Messages:messages,Enums:enums,Senders:senders};
+  const choices=kind==='Commands'?[...roots.keys()]:Object.keys(types[kind]).sort();
   el('items').innerHTML=choices.map(k=>{
     const id=roots.get(k), row=captured(id);
     if((filter==='Observed'&&!row)||(filter==='Unseen'&&row)||(filter==='Incomplete'&&!partial(id)))return '';
-    const names=messages[k]?.map(f=>f.name)||Object.keys(enums[k]);
+    const names=messages[k]?.map(f=>f.name)||Object.keys(enums[k]||{});
     if(id)names.push(...methods(id));
+    if(senders[k]){
+      const {actions,fields,command_id}=senders[k], target=el('action').value;
+      if(target==='none'?actions.length:target&&!actions.includes(target))return '';
+      names.push(...actions,...Object.keys(fields));
+      if(q===String(command_id))names.push(q);
+    }
     if(q&&q!==id&&!short(k).toLowerCase().includes(q)&&!names.some(n=>n.toLowerCase().includes(q)))return '';
-    const label=kind==='Commands'?commands[id].name:short(k);
+    let label=clean(kind==='Commands'?commands[id].name:short(k));
+    if(senders[k]){
+      const [family,method]=k.split('.');
+      label='<span class="family">'+senders[k].command_id+' · '+clean(family)+'</span>'+clean(method);
+    }
     const dot=traffic&&kind==='Commands'?'<i class="dot '+(partial(id)?'partial':row?'seen':'')+'" title="'+(partial(id)?'Incomplete decoding':row?'Observed':'Unseen')+'"></i>':'';
-    return '<a href="#'+encodeURIComponent(k)+'" '+(active===k?'aria-current="page"':'')+'>'+(kind==='Commands'?'<small>'+id+'</small>':'')+'<span>'+clean(label)+'</span>'+dot+'</a>';
+    return '<a href="#'+encodeURIComponent(k)+'" '+(active===k?'aria-current="page"':'')+'>'+(kind==='Commands'?'<small>'+id+'</small>':'')+'<span>'+label+'</span>'+dot+'</a>';
   }).join('')||'<p>No matching definitions</p>';
 }
 function table(labels,rows){
   return '<div class="table"><table><thead><tr>'+labels.map(s=>'<th>'+s+'</th>').join('')+'</tr></thead><tbody>'+
     rows.map(row=>'<tr>'+row.map(cell=>'<td>'+cell+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
+function senderDetail(key,s){
+  const command=commands[s.command_id], root=command.message;
+  const codes=s.actions.map(action=>'<span class="action">'+clean(action)+' · '+spec.transport.actions[action]+'</span>');
+  let html='<div class="tag">Cortex Control '+clean(source.editor_build)+' · Compiled sender</div><h2>'+clean(key)+'</h2>';
+  html+='<p>Command '+s.command_id+' · '+reference(root)+'</p>';
+  html+=codes.join(' ')||'<span class="action">No action field</span>';
+  if(s.note)html+='<div class="rules">'+clean(s.note)+'</div>';
+  const rows=Object.entries(s.fields).map(([path,tags])=>{
+    let owner=root,field;
+    for(const tag of tags){
+      if(field)owner=field.message;
+      field=messages[owner].find(f=>f.id===tag);
+    }
+    const type=field.enum||field.message;
+    return ['<code>'+tags.join('.')+'</code>','<code>'+clean(path)+'</code>',type?reference(type):clean(field.type),reference(owner)];
+  });
+  html+='<h3>Fields written by the editor</h3>'+table(['Tags','Field path','Type','Declared in'],rows);
+  html+='<p>These paths can occur in different branches. They do not form a required field list. Each tag number follows one step of the path.</p>';
+  html+='<p class="location">Sender RVA '+clean(s.sender_rva)+' · Writer RVA '+clean(s.writer_rva)+'</p>';
+  html+='<p>Static analysis identifies how this build constructs messages. Device acceptance, acknowledgements and persistence need separate evidence.</p>';
+  return html;
+}
 function show(){
   const key=location.hash.slice(1);
   active=keys.includes(key)?key:[...roots.keys()].find(k=>roots.get(k)==='15')||keys[0];
-  const id=roots.get(active),fields=messages[active],rows=id?captured(id):traffic?.nested[active];
+  const sender=senders[active];
+  if(sender&&el('kind').value!=='Senders'){
+    el('kind').value='Senders';
+    el('query').value='';
+    el('action').value='';
+  }
+  else if(!sender&&el('kind').value==='Senders'){
+    el('kind').value=roots.has(active)?'Commands':messages[active]?'Messages':'Enums';
+    el('query').value='';
+  }
+  const id=sender?String(sender.command_id):roots.get(active),fields=messages[active],rows=id?captured(id):traffic?.nested[active];
   const type=fields?(id?'Command '+id:spec.map_entries.includes(active)?'Map entry':'Message'):'Enum';
-  let html='<div class="tag">'+type+'</div><h2>'+clean(id?commands[id].name:short(active))+'</h2><p><code>'+clean(active)+'</code></p>';
+  let html=sender?senderDetail(active,sender):'<div class="tag">'+type+'</div><h2>'+clean(id?commands[id].name:short(active))+'</h2><p><code>'+clean(active)+'</code></p>';
   if(id&&traffic){
-    html+='<h3>USB captures</h3><div class="facts">';
+    html+='<h3>USB captures'+(sender?' · All '+clean(commands[id].name)+' messages':'')+'</h3><div class="facts">';
     for(const [dir,title] of [['host-to-qc','Host → QC'],['qc-to-host','QC → Host']]){
       const item=rows?.[dir];
       const info=Object.entries(item?.actions||{}).map(([a,n])=>clean(a)+' '+fmt(n));
@@ -121,7 +177,7 @@ function show(){
     }
     html+='</div><p>Counts cover the supplied traces only. A default action can be indistinguishable from an absent tag. Observing a command does not establish its effects.</p>';
   }
-  if(fields){
+  if(!sender&&fields){
     const related=Object.keys(enums).filter(k=>k.startsWith(active+'.'));
     if(related.length)html+='<h3>Declared enums</h3>'+related.map(reference).join(' · ');
     if(fields.length){
@@ -136,13 +192,16 @@ function show(){
       if(rows)html+='<p>Each field counts once per decoded USB message'+(id?'':' across all commands, even when repeated')+'. Implicit defaults can be absent.</p>';
       else if(traffic&&!id)html+='<p>No field observations for this type in the supplied traces.</p>';
     }
-  }else{
+  }else if(!sender){
     html+=table(['Value','Name'],Object.entries(enums[active]).map(([s,n])=>[n,'<code>'+clean(s)+'</code>']));
   }
-  if(id&&source.sender_methods){
+  if(id&&source.sender_methods&&!sender){
     const names=methods(id);
     html+='<h3>Cortex Control sender methods · '+names.length+'</h3>';
-    if(names.length){
+    if(names.length&&spec.senders){
+      html+='<div class="methods">'+names.map(s=>'<a href="#'+encodeURIComponent(commands[id].name+'.'+s)+'"><code>'+clean(s)+'</code></a>').join('')+'</div>';
+      html+='<p>Open a method to see the action codes and field paths found in the compiled editor.</p>';
+    }else if(names.length){
       html+='<div class="methods">'+names.map(s=>'<code>'+clean(s)+'</code>').join('')+'</div>';
       html+='<p>Names found in '+clean(commands[id].name)+'MessageSender. A method name alone does not identify the action code or prove device support.</p>';
     }else html+='<p>No matching method names found in this build. Some methods leave no name in the executable.</p>';
@@ -169,6 +228,7 @@ function show(){
 }
 el('query').oninput=menu;
 el('filter').onchange=menu;
+el('action').onchange=menu;
 el('kind').onchange=()=>{el('query').value='';menu()};
 window.addEventListener('hashchange',show);
 show();

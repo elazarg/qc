@@ -1,5 +1,6 @@
 """Read Cortex Control's two QC protobuf descriptors without running the application."""
 
+import csv
 from hashlib import sha256
 from pathlib import Path
 import re
@@ -10,6 +11,7 @@ from google.protobuf.message import DecodeError
 from qc_mcp import protocol
 
 
+CONTROL_4_1_0 = "9be548fb6cbd2e8c80715015c2a2f0f248c9b01a7165004e2b017ffe2b14e65a"
 FILES = ("Preset.proto", "ProductionAutomation.proto")
 SYNTAX = b"\x62\x06proto3"  # FileDescriptorProto.syntax, the last field of the editor's proto3 descriptors
 
@@ -110,6 +112,29 @@ def _type_index(files):
     return messages, enums, maps, declarations
 
 
+def _sender_map(commands, messages):
+    """Resolve the reviewed Windows 4.1.0 field paths to protobuf tag numbers."""
+    command_ids = {c["name"]: n for n, c in commands.items()}
+    fields = {key: {field["name"]: field for field in group} for key, group in messages.items()}
+    result = {}
+    with Path(__file__).with_name("senders_4_1_0.tsv").open(encoding="utf-8", newline="") as file:
+        for row in csv.DictReader(file, delimiter="\t"):
+            number = command_ids[row["family"]]
+            key = row["family"] + "." + row["method"]
+            paths = {}
+            for path in row["paths"].split():
+                current = commands[number]["message"]
+                tags = paths[path] = []
+                for part in path.split("."):
+                    field = fields[current][part]
+                    tags.append(field["id"])
+                    current = field.get("message")
+            result[key] = {"command_id": number, "actions": row["actions"].split(), "fields": paths,
+                           "note": row["note"], "sender_rva": "0x" + row["sender_rva"],
+                           "writer_rva": "0x" + row["writer_rva"]}
+    return result
+
+
 def inventory(version, editor=None):
     """Use the command enum from the selected files. The pinned SDK is a separate comparison."""
     sdk = _bundled(version)
@@ -142,6 +167,12 @@ def inventory(version, editor=None):
         methods = source["sender_methods"]
         summary["sender_methods"] = sum(map(len, methods.values()))
         summary["commands_with_methods"] = sum(c["name"] in methods for c in commands.values() if c["message"])
-    return {"schema": version if files == sdk else "editor", "source": source, "summary": summary,
+    spec = {"schema": version if files == sdk else "editor", "source": source, "summary": summary,
             "commands": commands, "messages": messages, "enums": enums, "map_entries": sorted(maps),
-            "declared_in": declarations}, files
+            "declared_in": declarations}
+    # Two builds can share the same schema and sender names but populate different fields.
+    if source.get("sha256") == CONTROL_4_1_0:
+        source["editor_build"] = "4.1.0"
+        spec["senders"] = _sender_map(commands, messages)
+        summary["mapped_senders"] = len(spec["senders"])
+    return spec, files

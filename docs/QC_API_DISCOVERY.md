@@ -51,4 +51,4 @@ The legacy `inspect` CLI initially reproduced a native PortAudio shutdown crash.
 
 The complete implementation and promotion criteria are in the [discovery plan](QC_API_PLAN.md). Raw traces from this run are private.
 
-The [USB API specification](QC_WIRE_SPEC.md) records the later bidirectional captures, including labeled Cortex Control edits, settings, and preset save and recall. The same nested schema is available to MCP clients at `qc://wire-spec/4.0` and `qc://wire-spec/4.1`.
+The [compiled sender map](QC_WIRE_SPEC.md#compiled-sender-behavior-in-cortex-control-410) links 163 Cortex Control methods to actions and field paths in the inspected build. The [USB API specification](QC_WIRE_SPEC.md) records the later bidirectional captures, including labeled Cortex Control edits, settings, and preset save and recall. The same nested schema is available to MCP clients at `qc://wire-spec/4.0` and `qc://wire-spec/4.1`.
