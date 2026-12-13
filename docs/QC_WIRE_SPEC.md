@@ -82,6 +82,38 @@ The second recording used one elevated worker for the entire batch. It reconstru
 | Configure preset MIDI Out | Command 8 `MIDISettings.UPDATE` carried `general_midi_messages.messages[]` with source 0 for footswitch A and a list of message slots. CC used type 1 and channel 1 as displayed. Returning to None sent empty message slots. Both changes echoed. No physical transmission or preset-load MIDI was tested. |
 | Save into an empty slot and save it again | Command 4 `File` carried the destination folder and index with the default zero action omitted. The first save supplied the name. Saving the same slot again omitted it and yielded an additional device-side DELETE notification for the preceding file entry, followed by a replacement entry. Both saves returned the full recalled preset and new position with the same request ID. A later recall confirmed the stored graph and scene values. |
 
+## Can a whole preset travel over USB?
+
+**Selecting a saved preset already takes one position update.** The open question is how to load an arbitrary preset from the computer without rebuilding its blocks. There is a promising editor message for that, and a separate way to ask for a copy of a file already on the unit.
+
+### What the editor can construct
+
+Offline inspection of Cortex Control 4.1.0 on Windows found the serialized 4.1 `ProductionAutomation.proto` and `Preset.proto` descriptors byte for byte in the installed application. The comparison used the descriptors in the project's pinned SDK. There are three direct `BinaryPreset` fields among those command messages. The table separates observations from static evidence. No device session was used for this investigation.
+
+| Message | Evidence | What it establishes |
+|---|---|---|
+| `SetlistPosition.UPDATE` | Recorded editor traffic | Selects an existing slot using its folder, position and factory flag. |
+| 1 `Grid.UPDATE`, field 3 `preset` | Captured edits and [SDK observations](https://github.com/lexasoft123/qc-mcp/blob/main/CLAUDE.md) | Applies changes to the current grid. Sending a populated grid can leave old blocks in place. |
+| 4 `File.CREATE` | Captured saves | Commits the working preset to the named destination. The observed request has no embedded preset. The pinned transport accepts a `binary_preset` argument here but does not use it to upload a grid. |
+| 4 `File`, field 8 `preset_payload` | Editor sender methods for adding and modifying plug-in presets accept a `BinaryPreset`. Ordinary user-file methods have different arguments. | A binary payload exists in this family. Using it to install an arbitrary user preset remains unproved. |
+| 15 `RecallPreset.UPDATE`, field 3 `preset` | The editor's `RecallPresetMessageSender::updatePreset` constructs an update with the supplied `BinaryPreset`, a request ID and no `reason` field. | Best candidate for changing the working preset in one logical request. The message has no destination slot. Whole replacement, persistence, supported dependencies and firmware acceptance are all unverified. |
+| 4 `File.COPY`, `MOVE` and `SWAP` | Editor methods for user files construct actions 5, 4 and 8 respectively. The schema has `folder` and `to_folder`. Command 57 `BulkOperation` also has source and destination fields. | Copying an existing preset on the unit may avoid a rebuild. Exact addressing, collision handling and the role of bulk operations need a trace. |
+| 40 `LocalBackup` | Editor chunk sender and installer, with `backup_json`, `is_last_chunk`, `can_apply_backup` and `applied_backup` in the schema | A separate whole-device operation. [Neural DSP's manual](https://neuraldsp.com/manual/quad-cortex) says applying a local backup replaces current content. Keep restore out of single-preset workflows. |
+
+The distinction between an absent reason, `OTHER` (0), `UNDO` (1) and `SAVE` (2) matters. The [SDK notes](https://github.com/lexasoft123/qc-mcp/blob/main/CLAUDE.md) report a hang on an empty slot with `reason=SAVE`. Tone Lab never sends that operation.
+
+### What Tone Lab can do now
+
+`qc-api preset-file` parses a standalone `BinaryPreset` file. For 4.1 it also constructs the editor-shaped command 15 in memory, frames it into HID reports, and decodes those reports again. The summary includes the payload size, report count, reason presence and `sent: false`. [Tests](../tests/test_lab_wire_spec.py) compare the complete decoded protobuf to the original, including fields outside Tone Lab's sound model. There is no transport in this code path.
+
+`--keep` writes a new sound to History from the supported chain. The source file stays intact. The desk can then play or save that sound through the existing guarded engine. This path does not transfer external IR or capture files, preserve arbitrary preset metadata or unpack backup containers. A save can now use a matching sound already on the unit or a verified cache recall. On a miss it builds once, then writes and verifies the final slot.
+
+### How to resolve the remaining uncertainty
+
+In a separately authorized session, capture the editor copying an existing preset to an empty test slot, then making a reversible change and undoing it. Inspect host-to-device messages separately from replies. `wire-trace` reports preset byte counts, chain counts, and reason presence without printing names or parameter values by default. A full preset arriving **from** the unit after saving proves only that it returned one.
+
+Before enabling any direct upload, require evidence that an operation replaces the whole working preset. Use two made-up silent presets with disjoint blocks and different labels. Check the correlated response and independently read back the grid, missing blocks, routes, assignments, scene values and names. Check the destination again after a normal save and recall. Stop on a player selection, leave the original preset intact, and keep all captures private.
+
 ## Coverage and collecting a single batch
 
 The first device-address-filtered capture reconstructed 4,153 messages across both directions, including 37 distinct host-to-device command IDs. Several cloud, license and forwarding payloads were opaque under the recovered descriptors. Command names on those messages identify a family only.

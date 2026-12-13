@@ -666,7 +666,16 @@ def qc_api(args):
     if args.operation == "catalog":
         return discovery.model_catalog()
     if args.operation == "preset-file":
-        return discovery.preset_file(args.path, args.schema)
+        result = discovery.preset_file(args.path, args.schema)
+        if args.keep:
+            from lab.sound.chain import Chain
+            from lab.sound.sounds import Sound, Store
+
+            sound = Sound((result["name"] or args.path.stem)[:32], Chain.from_record(result["chain"]),
+                          {"kind": "imported", "schema": args.schema}, tags=["snapshot"])
+            Store(data_folder(args.simulated)).save(sound)
+            result.update(sound=sound.id, kept="Sound in History. Preset metadata and external assets stay separate.")
+        return result
     if args.operation == "mcp":
         from lab.qc.mcp import server
 
@@ -789,6 +798,8 @@ def parser():
     preview.add_argument("value", type=float)
     preset = operations.add_parser("preset-file", help="Decode a local BinaryPreset .pb copy")
     preset.add_argument("path", type=Path)
+    preset.add_argument("--keep", action="store_true", help="Keep the decoded chain as a sound in History")
+    preset.add_argument("--simulated", action="store_true", help="Use the simulated desk's History")
     preset.add_argument("--schema", choices=("4.0", "4.1"), default="4.1")
     mcp = operations.add_parser("mcp", help="Serve the read-only discovery interface to an MCP client over stdio")
     mcp.add_argument("--simulated", action="store_true")

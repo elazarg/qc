@@ -1,10 +1,12 @@
 import isolated  # noqa: F401
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from qc_mcp import protocol
 
-from lab.qc.wire_spec import decode_rows, schema
+from lab.qc.wire_spec import decode_rows, recall_reports, schema
 
 
 class WireSpecTest(unittest.TestCase):
@@ -28,6 +30,42 @@ class WireSpecTest(unittest.TestCase):
         self.assertEqual(events[0]["request_id"], 42)
         self.assertNotIn("values", events[0])
         self.assertEqual((events[1]["frame"], events[1]["last_frame"]), (1, 3))
+
+    def test_the_candidate_update_carries_the_whole_preset_and_leaves_reason_absent(self):
+        cls = protocol.message_class("RecallPreset", "4.1")
+        preset = cls().preset
+        preset.name = "Made up"
+        for row in range(4):
+            lane = preset.chains.add()
+            for col in range(8):
+                lane.models.add(hash=row * 8 + col + 1)
+        reports = recall_reports(preset, 19)
+        self.assertGreater(len(reports), 1)
+        reassembler = protocol.Reassembler()
+        packet, = [data for report in reports for data in reassembler.feed(report, has_report_id=True)]
+        command, body, _ = protocol.decode_message(packet)
+        self.assertEqual(command, 15)
+        update = cls.FromString(body)
+        self.assertEqual((update.action, update.request_id, update.preset), (1, 19, preset))
+        self.assertFalse(update.HasField("reason"))
+        event, = decode_rows([(i, 0, "0", report.hex()) for i, report in enumerate(reports)], "4.1")
+        self.assertEqual((event["chain_count"], event["preset_bytes"]), (4, preset.ByteSize()))
+        self.assertNotIn(preset.name, str(event))
+
+    def test_a_single_export_can_be_kept_in_history_without_opening_the_unit(self):
+        from lab import cli
+        from lab.sound.sounds import Store
+
+        preset = protocol.message_class("RecallPreset", "4.1")().preset
+        preset.name = "Local sound"
+        preset.chains.add()
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "test.pb"
+            path.write_bytes(preset.SerializeToString())
+            result = cli.run(cli.parser().parse_args(["qc-api", "preset-file", str(path), "--keep", "--simulated"]))
+            self.assertFalse(result["offline_update"]["sent"])
+            self.assertEqual(Store(cli.data_folder(True)).sound(result["sound"]).name, preset.name)
+            self.assertEqual(path.read_bytes(), preset.SerializeToString())
 
     def test_wire_capture_ignores_a_partial_report_at_the_start(self):
         data = protocol.message_to_reports(b"x" * 180)[1]

@@ -52,6 +52,23 @@ def schema(version):
                           "actions": protocol.ACTION}}
 
 
+def recall_reports(preset, request_id):
+    """Frame the editor's 4.1 RecallPreset update for offline comparison. No transport is opened."""
+    message = protocol.message_class("RecallPreset", "4.1")(action=protocol.ACTION["UPDATE"], request_id=request_id)
+    message.preset.CopyFrom(preset)
+    return protocol.message_to_reports(protocol.encode_message("RecallPreset", message.SerializeToString()))
+
+
+def recall_preview(preset):
+    """Round-trip the complete message, including information the desk's Chain does not represent."""
+    reports = recall_reports(preset, 1)
+    rows = [(n, 0, "0x00", data.hex()) for n, data in enumerate(reports, 1)]
+    event, = decode_rows(rows, "4.1")
+    return {"command": event["command"], "action": event["action"], "reports": len(reports),
+            "preset_bytes": event["preset_bytes"], "reason_present": "reason" in event["fields"],
+            "sent": False}
+
+
 def capture_fields(tshark, path, device):
     """Read a saved capture with TShark. Filter to one USB address before extracting report data."""
     usb_filter = (f"usb.device_address == {device} && usb.data_len > 0 "
@@ -116,6 +133,13 @@ def decode_rows(rows, version, *, values=False):
                     event["action"] = message.action
                 if "request_id" in event["fields"]:
                     event["request_id"] = message.request_id
+                for field in ("preset", "preset_payload"):
+                    if field in event["fields"] and event["command"] in ("RecallPreset", "File", "Grid"):
+                        payload = getattr(message, field)
+                        event["preset_bytes"] = payload.ByteSize()
+                        event["chain_count"] = len(payload.chains)
+                        if event["command"] == "RecallPreset" and message.HasField("reason"):
+                            event["reason"] = message.reason
                 if values:
                     event["values"] = MessageToDict(message, preserving_proto_field_name=True)
             yield event

@@ -91,7 +91,12 @@ def preset_file(path, schema):
     if not parsed.chains:
         raise ValueError("The file did not contain a preset grid.")
     chain = from_preset(parsed)
-    return {"schema": schema, "name": parsed.name, "chain": chain.to_record(), "dependencies": dependencies(chain)}
+    result = {"schema": schema, "name": parsed.name, "chain": chain.to_record(), "dependencies": dependencies(chain)}
+    if schema == "4.1":
+        from lab.qc.wire_spec import recall_preview
+
+        result["offline_update"] = recall_preview(parsed)
+    return result
 
 
 def preview_parameter(state, row, column, index, value):

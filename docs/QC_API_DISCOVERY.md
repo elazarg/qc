@@ -23,6 +23,8 @@ Use `inventory --details` locally for preset, IR and capture names and keys, inc
 
 An MCP client can start `.\.venv\Scripts\python.exe -m lab qc-api mcp` over stdio. Its resources are `qc://capabilities` and `qc://models`. Its tools are `get_snapshot`, `get_settings` and `preview_parameter`. Add `--simulated` to use the fake device, which also works with the other live discovery commands. Existing app actions for building, auditioning and reamping still use the guarded engine.
 
+The [single-preset import](../README.md#bring-a-single-preset-into-history) can also keep the supported chain locally. The 4.1 decoder reports an offline [complete-preset message preview](QC_WIRE_SPEC.md#can-a-whole-preset-travel-over-usb). Neither operation sends a command to the unit.
+
 ## Evidence
 
 | Surface | Result |

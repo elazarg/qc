@@ -95,6 +95,18 @@ $lab = '.\.venv\Scripts\python.exe'
 
 `python -m lab qc-api --help` lists the API discovery commands. See [Quad Cortex API discovery](docs/QC_API_DISCOVERY.md) for hardware results, offline tools, and MCP setup.
 
+### Bring a single preset into History
+
+If you have an individual `BinaryPreset` protobuf (`.pb`), run this from the repository root with the path to your copy.
+
+```powershell
+.\.venv\Scripts\python.exe -m lab qc-api preset-file "C:\path\to\sound.pb" --schema 4.1 --keep
+```
+
+This works offline. Open **History** to try the new sound, then use **Save to QC** to put it in a free slot. Omit `--keep` to inspect only. Add `--simulated` for the simulated desk's History. Keep exported presets and command output private.
+
+The sound contains the parts of the chain Tone Lab understands. Referenced IRs and captures must already be available on the unit. The source file remains unchanged. Whole backups use a different format. See the [USB findings](docs/QC_WIRE_SPEC.md#can-a-whole-preset-travel-over-usb) for what is known about direct transfer.
+
 ## Installation
 
 Windows, Python 3.13, the Quad Cortex's ASIO driver (installed with Cortex Control), Git, and the Codex CLI for the assistant.
