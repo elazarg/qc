@@ -1,20 +1,46 @@
 # Quad Cortex USB API specification
 
-This describes the client-visible USB control protocol on Quad Cortex. It combines the pinned SDK's recovered schemas with USBPcap observations from CorOS 4.1.1 and Cortex Control 4.1.0 on Windows. A descriptor establishes how a message is encoded. A trace establishes what the editor sent and how the unit answered in that test. A successful UI edit and echo establish a reversible operation on this version. Persistence across reboot and behavior on other firmware require separate evidence.
+**We have the complete protobuf definitions in the two Quad Cortex files recovered from Cortex Control 4.1.0 for Windows. The behavior of the API is only partly known.** A field's wire type does not tell us the control's units, valid range, required device state, supported actions, reply sequence or persistence. A successful operation on CorOS 4.1.1 is evidence for that version and state.
 
 ## Machine-readable schema and traces
 
+The [offline extractor](../lab/qc/descriptors.py) reads `Preset.proto` and `ProductionAutomation.proto` from a local Cortex Control executable without launching it. Both files in 4.1.0 match the pinned SDK's 4.1 descriptors byte for byte. The exported `FileDescriptorSet` has SHA-256 `eed223846169c1beb7a62b76c288d04d541fd1d5fd1853d0a2d8f68660f530c7`. These definitions cover the editor's known QC messages. Firmware may implement additional operations.
+
+| Schema | Commands with messages | Message declarations | With fields | Fields | Enums | Enum values |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4.1 | 72 | 171 | 151 | 848 | 33 | 248 |
+| 4.0 | 70 | 164 | 144 | 799 | 31 | 238 |
+
+The counts include the command enum, 20 message types that hold enums and three generated map entry types. Command 0 (`Undefined`) has no message. `NumberOfMessageTypes` is a count marker. The shared `MessageAction.Enum` defines nine codes. The enum alone cannot establish which codes a command accepts.
+
+Run these commands from the project root. Choose a new or empty output folder for each export.
+
 ```powershell
 $lab = '.\.venv\Scripts\python.exe'
-& $lab -m lab qc-api wire-spec --schema 4.1
-& $lab -m lab qc-api wire-spec --schema 4.0
-& $lab -m lab qc-api wire-trace <capture.pcap> --device <USB_ADDRESS> --tshark 'C:\Program Files\Wireshark\tshark.exe'
-& $lab -m lab qc-api settings
+$editor = 'C:\Program Files\Neural DSP\Cortex Control\Cortex Control.exe'
+& $lab -m lab qc-api wire-spec --schema 4.1 --editor $editor --out personal\qc-reference
 ```
 
-`wire-spec` includes the numeric command IDs, nested messages, field numbers and types, field presence and repetition, oneof membership, and numeric enum values. The recovered 4.1 schema has 73 command names, 151 reachable messages, and 32 enums. The 4.0 schema has 71 command names, 144 reachable messages, and 30 enums. Command 0, `Undefined`, has a name but no message descriptor.
+Open `index.html` locally. Search a command ID, field, type or sender method, follow type links, or inspect references to a type. The folder also contains `wire-spec.json` and `descriptors.pb`. Without `--editor` the schema comes from the pinned SDK. Without `--out` the JSON goes to standard output. Both versions are available through MCP at `qc://wire-spec/4.0` and `qc://wire-spec/4.1`.
 
-`wire-trace` takes a saved Windows USBPcap file and emits one JSON line per reconstructed message. It includes direction, first and last frame, epoch time, command ID, decode status, field presence and any explicit action or request ID. `--values` also includes decoded payload values. Keep that output and the PCAP in the private Tone Lab data folder or git-ignored `personal/`. The decoder can recover known commands even when an opaque payload does not parse as its named protobuf.
+The extractor takes command numbers from the embedded enum and compares them with the SDK. It records file hashes and offsets, field numbers, message and enum references, packing, maps, presence, proto3 optional fields and real `oneof` groups. It also collects method names preserved in Windows C++ type information for `…MessageSender` classes. It cannot find methods whose names were stripped. If the editor descriptors differ, the export labels them `editor` and declines to mix them with SDK-decoded traces. The HID framing constants come from the SDK.
+
+### Add observations to the reference
+
+Use a saved Windows USBPcap recording and the QC device address from that recording. For example, with a recording in `personal\session.pcap` and address 2, run the following in the same PowerShell session.
+
+```powershell
+$tshark = 'C:\Program Files\Wireshark\tshark.exe'
+& $lab -m lab qc-api wire-trace personal\session.pcap --schema 4.1 --device 2 --tshark $tshark |
+    Set-Content -Encoding utf8 personal\session.jsonl
+& $lab -m lab qc-api wire-spec --schema 4.1 --editor $editor --trace personal\session.jsonl --out personal\qc-observed
+```
+
+Repeat `--trace` to count additional recordings. `wire-trace` emits one JSON line per reconstructed USB message with its direction, frames, epoch time, command ID, decode status, populated fields, and action and request ID when present. `--values` adds decoded values. Keep recordings, traces and generated files in the private data folder or git-ignored `personal/`. The reference counts known fields and actions without copying values, file paths or request IDs.
+
+The browser filters commands by observed, unseen or incomplete decoding. Each field counts once per USB message in each direction, even in a repeated list. Nested counts combine all commands. Implicit defaults may disappear in protobuf decoding. The counts exclude the synthetic key and value fields of map entries. Older traces may lack nested or unknown field checks. The JSON reports how many messages were checked.
+
+## USB framing
 
 The input reports observed here contain the report ID and 128 data bytes. ID 2 is host-to-device and ID 1 is device-to-host. Each payload begins with a chunk length and flags. Keep independent reassembly state per report direction. The logical message ends in an eight-byte little-endian trailer containing a 16-bit command, 32 reserved bits, and a 16-bit hash. The protobuf body can be gzip-compressed. TShark exposes the HID report data separately from the USB control setup bytes. The device report arrived on interrupt endpoint `0x81`, and editor writes used USB control endpoint `0x00`. [SDK protocol reference](https://github.com/lexasoft123/qc-mcp/blob/main/PROTOCOL.md) · [USBPcap transfer types](https://desowin.org/usbpcap/capture_limitations.html)
 
@@ -143,7 +169,18 @@ The save and recall sequence after a direct update still needs a hardware check 
 
 ## Coverage and collecting a single batch
 
-The first device-address-filtered capture reconstructed 4,153 messages across both directions, including 37 distinct host-to-device command IDs. Several cloud, license and forwarding payloads were opaque under the recovered descriptors. Command names on those messages identify a family only.
+The two editor captures on CorOS 4.1.1 reconstructed 4,153 and 7,771 messages. The results below cover those recordings only. The separate working-preset checks above exercised `RecallPreset.UPDATE` from the host, whereas the editor captures contained only `RecallPreset.READ` from the host.
+
+| Evidence | Result |
+| --- | --- |
+| IDs observed in either direction | 42 of 72 command families across 11,924 messages. No unexpected IDs. |
+| Families with recognized fields | 38. Recognized fields appeared in 214 of 463 top-level definitions and 210 nested definitions, totaling 424 of 848 fields. |
+| Incomplete decoding | 32 opaque payloads across `CloudLogin` (12), `ProductForward` (10), `License` (7) and `CloudBackup` (3). One additional `CloudBackup` reply parsed with six unknown bytes and no recognized fields. |
+| Editor method names | 163 distinct family and method pairs in 41 command families. Thirteen of those families had no recorded traffic. |
+
+The editor retains sender method names for **13 families missing from the recordings**. These are `SceneCopy`, `SceneLabel`, `SceneColor`, `GigViewButton`, `LocalBackup`, `NeuralCapture`, `NeuralCapture2`, `Confirmation`, `ProcessDownloadsQueue`, `SuspendConnection`, `BackupsForward`, `LogsForward` and `UpdaterForward`. For example, `SceneCopyMessageSender` has a `copyScene` method and command 22 has `from_index`, `to_index` and `is_swap`. Valid indices, the action code and persistence still need verification.
+
+The other **17 families** lack both captured traffic and a recovered sender method name. These are `Diagnostics`, `ProductionAutomationMode`, `EnableCaptureOut`, `Screenshot`, `RecentSearches`, `Logs`, `GenericError`, `PresetSpeedTest`, `GainCalibration`, `Serialization`, `TestFarm`, `ProductionTest`, `LoadAutomatedTestPreset`, `SetTestPresetInputOutputPorts`, `SetTestPresetSplitMixPoints`, `GenerateTestPreset` and `RemoteControl`. Absence in this sample leaves support unknown.
 
 For a new bench, find the current Quad Cortex address in USBPcap's device tree. Use USBPcap's device selector and start one bounded elevated capture before opening Cortex Control. Use one idle interval and a timestamp log. Change one control at a time, confirm its reply, restore the value, and move to the next item on the same recording. Keep the original preset and scene recorded separately. Use a Tone Lab slot for signal-chain edits. Give the recorder a deadline and let the same elevated worker stop its own capture. Run all decoding and comparison as the normal user. TShark can replay the same file repeatedly. [TShark manual](https://www.wireshark.org/docs/man-pages/tshark.html)
 

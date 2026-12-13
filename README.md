@@ -95,7 +95,7 @@ $lab = '.\.venv\Scripts\python.exe'
 
 `python -m lab --help` lists the rest. Every command that uses the unit takes `--simulated`.
 
-`python -m lab qc-api --help` lists the API discovery commands. See [Quad Cortex API discovery](docs/QC_API_DISCOVERY.md) for hardware results, offline tools, and MCP setup.
+`.\.venv\Scripts\python.exe -m lab qc-api --help` lists the API discovery commands. [Build a searchable USB reference](docs/QC_WIRE_SPEC.md#machine-readable-schema-and-traces) from Cortex Control and optionally compare it with saved captures. See [Quad Cortex API discovery](docs/QC_API_DISCOVERY.md) for hardware results, offline tools, and MCP setup.
 
 ### Bring a single preset into History
 

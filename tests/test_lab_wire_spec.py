@@ -1,9 +1,11 @@
 import isolated  # noqa: F401
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from google.protobuf.descriptor_pb2 import FileDescriptorSet
 from qc_mcp import protocol
 
 from lab.qc.wire_spec import decode_rows, recall_reports, schema
@@ -70,3 +72,130 @@ class WireSpecTest(unittest.TestCase):
     def test_wire_capture_ignores_a_partial_report_at_the_start(self):
         data = protocol.message_to_reports(b"x" * 180)[1]
         self.assertEqual(list(decode_rows([["1", "10.5", "0x00", data.hex()]], "4.1")), [])
+
+
+class EditorSchemaTest(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.editor = Path(folder.name) / "fake.exe"
+        self.trace = self.editor.with_suffix(".jsonl")
+        self.output = Path(folder.name) / "reference"
+        self.sdk = Path(protocol.descriptor_path("4.1")).read_bytes()
+        self.files = FileDescriptorSet.FromString(self.sdk).file
+
+    def make_editor(self, *files):
+        self.editor.write_bytes(b"fake\0Preset.proto\0" + b"\0".join(f.SerializeToString() for f in files))
+
+    def test_sender_names_are_deduplicated_and_kept_separate_from_usb_observations(self):
+        self.make_editor(*self.files)
+        with self.editor.open("ab") as file:
+            file.write(b"??copyScene@SceneCopyMessageSender@common@cortex@neural@@QEBAXHH_N@Z@" * 2)
+            file.write(b"??other@SceneCopyMessageSender@unrelated@@")
+        spec = schema("4.1", editor=self.editor)
+        self.assertEqual(spec["source"]["sender_methods"], {"SceneCopy": ["copyScene"]})
+        self.assertEqual(spec["summary"]["commands_with_methods"], 1)
+        self.assertNotIn("traffic", spec)
+
+    def test_the_export_round_trips_both_files_and_indexes_the_command_enum(self):
+        self.make_editor(*reversed(self.files))
+        result = schema("4.1", editor=self.editor, output=self.output)
+        self.assertEqual((self.output / "descriptors.pb").read_bytes(), self.sdk)
+        data = (self.output / "wire-spec.json").read_text(encoding="utf-8")
+        page = Path(result["reference"]).read_text(encoding="utf-8")
+        self.assertIn(data, page)
+        self.assertNotIn("<!--SPEC-->", page)
+        spec = json.loads(data)
+        self.assertTrue(spec["source"]["command_ids_match_sdk"])
+        self.assertTrue(spec["source"]["actions_match_sdk"])
+        self.assertEqual(spec["summary"]["command_messages"], 72)
+        self.assertEqual(spec["summary"]["fields"], 848)
+        self.assertEqual(spec["enums"]["cortex_protobuf_v2.CortexMessageType.Enum"]["NumberOfMessageTypes"], 73)
+        self.assertNotIn("73", spec["commands"])
+        self.assertIsNone(spec["commands"]["0"]["message"])
+        with self.assertRaisesRegex(ValueError, "empty folder"):
+            schema("4.0", output=self.output)
+        self.assertEqual((self.output / "descriptors.pb").read_bytes(), self.sdk)
+
+    def test_optional_fields_maps_and_real_oneofs_have_distinct_encodings(self):
+        spec = schema("4.1")
+        preset = {f["name"]: f for f in spec["messages"]["BinaryPreset"]}
+        self.assertTrue(preset["name"]["optional"])
+        self.assertNotIn("oneof", preset["name"])
+        flag = preset["stomp_is_momentary"]
+        self.assertTrue(flag["map"])
+        self.assertIn(flag["message"], spec["map_entries"])
+        value = next(f for f in spec["messages"]["ParamValue"] if f["name"] == "float_value")
+        self.assertEqual(value["oneof"], "value")
+
+    def test_changed_command_ids_come_from_the_editor_and_cannot_be_joined_to_sdk_traces(self):
+        container = next(m for f in self.files for m in f.message_type if m.name == "CortexMessageType")
+        scene = next(v for v in container.enum_type[0].value if v.name == "Scene")
+        scene.number = 100
+        self.make_editor(*self.files)
+        spec = schema("4.1", editor=self.editor)
+        self.assertEqual(spec["schema"], "editor")
+        self.assertFalse(spec["source"]["command_ids_match_sdk"])
+        self.assertNotIn(13, spec["commands"])
+        self.assertEqual(spec["commands"][100]["name"], "Scene")
+        with self.assertRaisesRegex(ValueError, "differs"):
+            schema("4.1", editor=self.editor, traces=[self.trace])
+
+    def test_a_missing_or_ambiguous_descriptor_never_falls_back_to_the_sdk(self):
+        preset = next(f for f in self.files if f.name == "Preset.proto")
+        self.make_editor(preset)
+        with self.assertRaisesRegex(ValueError, "ProductionAutomation.proto"):
+            schema("4.1", editor=self.editor)
+        changed = type(preset).FromString(preset.SerializeToString())
+        changed.package = "other"
+        self.make_editor(*self.files, changed)
+        with self.assertRaisesRegex(ValueError, "Found 2"):
+            schema("4.1", editor=self.editor)
+
+    def test_the_decoder_never_uses_a_later_command_name_for_an_earlier_schema(self):
+        report, = protocol.message_to_reports(protocol.encode_message("ModelPreset"))
+        event, = decode_rows([(1, 0, "0x00", report.hex())], "4.0")
+        self.assertIsNone(event["command"])
+        self.assertFalse(event["decoded"])
+        self.trace.write_text(json.dumps(event), encoding="utf-8")
+        self.assertEqual(schema("4.0", traces=[self.trace])["traffic"]["other_ids"], [71])
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            schema("4.1", traces=[self.trace])
+
+    def test_opaque_and_parseable_unknown_messages_both_show_up_in_coverage(self):
+        packets = [protocol.encode_message("Scene", data) for data in (b"\xff", b"\xa0\x06\x01", b"")]
+        events = list(decode_rows([(i, 0, "0x00", protocol.message_to_reports(packet)[0].hex())
+                                  for i, packet in enumerate(packets)], "4.1"))
+        self.assertFalse(events[0]["decoded"])
+        self.assertEqual(events[1]["unknown_bytes"], 3)
+        self.assertEqual(events[2]["unknown_bytes"], 0)
+        self.trace.write_text("\n".join(map(json.dumps, events)), encoding="utf-8-sig")
+        traffic = schema("4.1", traces=[self.trace])["traffic"]
+        summary = traffic["summary"]
+        self.assertEqual((summary["seen"], summary["unseen"], summary["commands_with_fields"]), (1, 71, 0))
+        self.assertEqual((summary["opaque"], summary["with_unknown_fields"]), (1, 1))
+        self.assertEqual(traffic["commands"][13]["host-to-qc"]["actions"], {"default or absent": 2})
+
+    def test_repeated_nested_fields_count_once_per_message_and_values_stay_private(self):
+        preset = protocol.message_class("RecallPreset", "4.1")().preset
+        preset.name = "Synthetic private sound"
+        for row in range(2):
+            preset.chains.add().models.add(hash=row + 1)
+        event, = decode_rows([(i, 0, "0", r.hex()) for i, r in enumerate(recall_reports(preset, 1))],
+                             "4.1", values=True)
+        self.assertIn(preset.name, str(event["values"]))
+        event["fields"].append("unrecognized-private-name")
+        event["nested_fields"]["private-type"] = ["other"]
+        self.trace.write_text(json.dumps(event), encoding="utf-8")
+        spec = schema("4.1", traces=[self.trace, self.trace])
+        traffic = spec["traffic"]
+        self.assertNotIn("private", json.dumps(traffic))
+        self.assertEqual(traffic["commands"][15]["host-to-qc"]["actions"], {"UPDATE": 2})
+        self.assertEqual(traffic["nested"]["BinaryPreset"]["host-to-qc"]["fields"]["chains"], 2)
+        self.assertEqual(sum(row["host-to-qc"]["fields"].get("hash", 0) for row in traffic["nested"].values()), 2)
+        self.assertGreater(traffic["summary"]["observed_fields"], traffic["summary"]["observed_root_fields"])
+
+    def test_invalid_events_explain_where_to_look_without_showing_the_line(self):
+        self.trace.write_text('\n{"private": "some value"}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "line 2 of fake.jsonl"):
+            schema("4.1", traces=[self.trace])

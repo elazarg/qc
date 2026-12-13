@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quad Cortex · USB reference</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#162c36;--soft:#586d78;--teal:#086957;--edge:#d7e2e5;--fog:#f1f6f6}
+body{margin:0;color:var(--ink);font:15px/1.5 "Segoe UI",sans-serif}
+header,.bar,.links,.facts,.controls{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header{background:#112c35;color:white;padding:19px 28px}
+header svg{color:#7de3c3}h1{font-size:20px;letter-spacing:-.3px;margin:0}
+#version{color:#b1d3d7}.links{margin-left:auto}a{color:var(--teal);text-decoration:none;font-weight:600}
+a:hover{text-decoration:underline}header a{color:#cef6ea;font-size:14px}
+.bar{background:var(--fog);padding:12px 28px;gap:10px 25px;border-bottom:1px solid var(--edge);color:var(--soft)}
+.bar b{font:600 16px Consolas,monospace;color:var(--ink)}
+.shell{display:grid;grid-template-columns:minmax(285px,24%) minmax(0,1fr)}
+aside{border-right:1px solid var(--edge);display:flex;flex-direction:column;min-height:0}
+.controls{padding:17px 18px 12px;gap:10px}
+input,select{font:inherit;color:var(--ink);border:1px solid #b8c9cc;background:white;padding:7px 10px;border-radius:6px;min-width:0}
+input{width:100%}select{flex:1;font-size:14px}
+nav,main{overflow:auto}
+nav{padding:0 10px 16px;scrollbar-width:thin}
+nav a{display:flex;align-items:center;padding:8px;border-radius:5px;gap:9px;color:var(--ink);font-size:14px;font-weight:500;overflow-wrap:anywhere}
+nav a:hover{background:var(--fog);text-decoration:none}
+nav a[aria-current]{background:#d7f2e9;color:#075547;font-weight:650}
+nav small{font:13px Consolas,monospace;color:var(--soft);min-width:20px;text-align:right}
+.dot{margin-left:auto;border-radius:50%;width:8px;height:8px;flex:none;background:#d6dfe2}
+.seen{background:#168873}.partial{background:#c6812b}
+main{padding:26px clamp(18px,3vw,55px) 40px}
+h2{font-size:30px;margin:4px 0 2px;line-height:1.25;overflow-wrap:anywhere;letter-spacing:-.6px}
+h3{font-size:16px;margin:26px 0 9px}
+.tag,th{font-size:12px;font-weight:650;color:var(--soft);letter-spacing:1px;text-transform:uppercase}
+.tag{color:var(--teal)}p{margin:6px 0 15px;color:var(--soft);font-size:14px}
+code{font:14px/1.5 Consolas,monospace;overflow-wrap:anywhere}
+.table{overflow:auto}table{border-collapse:collapse;width:100%;text-align:left}
+td,th{border-bottom:1px solid var(--edge);padding:10px 12px}th{background:var(--fog);white-space:nowrap}
+td a{overflow-wrap:anywhere}td:first-child{color:var(--soft);font:14px Consolas,monospace;width:50px}
+tbody tr:hover{background:#f7fbfa}
+.facts{align-items:stretch;gap:12px}.facts div{flex:1;min-width:205px;background:var(--fog);border-radius:7px;padding:12px 16px;font-size:14px}
+.facts span{display:block;color:var(--soft);font-size:13px;margin-top:5px;overflow-wrap:anywhere}
+.methods{display:flex;flex-wrap:wrap;gap:6px}.methods code{padding:3px 7px;border-radius:4px;background:var(--fog);color:var(--teal)}
+details{margin-top:26px;border-top:1px solid var(--edge);padding-top:15px;color:var(--soft);font-size:14px}
+summary{cursor:pointer;color:var(--ink);font-weight:600}
+@media(min-width:801px){body{height:100vh;display:grid;grid-template-rows:auto auto minmax(0,1fr)}}
+@media(max-width:800px){header,.bar{gap:12px;padding:12px 16px}.links{margin:0}.shell{display:block}nav{max-height:165px}aside{border-bottom:1px solid var(--edge)}main{padding-top:16px}h2{font-size:24px}}
+</style>
+</head>
+<body>
+<header>
+<svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="1" width="28" height="28" rx="6"/><path d="M6 15h4l3-7 4 14 3-7h4"/></svg>
+<h1>Quad Cortex · USB reference</h1><span id="version"></span>
+<div class="links"><a href="wire-spec.json" download>JSON ↓</a><a href="descriptors.pb" download>Descriptors ↓</a></div>
+</header>
+<div class="bar" id="stats"></div>
+<div class="shell">
+<aside>
+<div class="controls">
+<input aria-label="Search by name, field, sender method or command ID" type="search" id="query" placeholder="Find name, field, method or ID">
+<select aria-label="Browse" id="kind"><option>Commands</option><option>Messages</option><option>Enums</option></select>
+<select aria-label="Traffic" id="filter"><option>All</option><option>Observed</option><option>Unseen</option><option>Incomplete</option></select>
+</div>
+<nav aria-label="Definitions" id="items"></nav>
+</aside>
+<main id="detail"></main>
+</div>
+<script type="application/json" id="source"><!--SPEC--></script>
+<script>
+const el=id=>document.getElementById(id), spec=JSON.parse(el('source').textContent);
+const {messages,enums,commands,source,traffic,summary}=spec;
+const clean=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const short=s=>s.replace(/^cortex_protobuf_v2\./,'');
+const fmt=n=>n.toLocaleString('en-US');
+const roots=new Map(Object.entries(commands).filter(([,c])=>c.message).map(([id,c])=>[c.message,id]));
+const reference=k=>'<a href="#'+encodeURIComponent(k)+'">'+clean(short(k))+'</a>';
+const captured=id=>traffic?.commands[id];
+const methods=id=>source.sender_methods?.[commands[id]?.name]||[];
+const partial=id=>Object.values(captured(id)||{}).some(s=>s.opaque||s.unknown_fields);
+const stats=[[summary.command_messages,'commands'],[summary.messages_with_fields,'messages with fields'],[summary.fields,'fields'],[summary.enums,'enums']];
+if(traffic)stats.push([traffic.summary.seen,'IDs observed'],[traffic.summary.unseen,'unseen'],[traffic.summary.observed_fields,'fields observed'],
+  [traffic.summary.opaque,'opaque payloads'],[traffic.summary.with_unknown_fields,'with unknown fields']);
+el('stats').innerHTML=stats.map(([n,name])=>'<span><b>'+fmt(n)+'</b> '+name+'</span>').join('');
+el('version').textContent=source.kind+' · '+(spec.schema==='editor'?'Differs from SDK '+source.compared_with:'Schema '+spec.schema);
+const keys=[...Object.keys(messages),...Object.keys(enums)];
+let active;
+function menu(){
+  const kind=el('kind').value, q=el('query').value.trim().toLowerCase();
+  el('filter').hidden=!traffic||kind!=='Commands';
+  const filter=el('filter').hidden?'All':el('filter').value;
+  const choices=kind==='Commands'?[...roots.keys()]:Object.keys(kind==='Messages'?messages:enums).sort();
+  el('items').innerHTML=choices.map(k=>{
+    const id=roots.get(k), row=captured(id);
+    if((filter==='Observed'&&!row)||(filter==='Unseen'&&row)||(filter==='Incomplete'&&!partial(id)))return '';
+    const names=messages[k]?.map(f=>f.name)||Object.keys(enums[k]);
+    if(id)names.push(...methods(id));
+    if(q&&q!==id&&!short(k).toLowerCase().includes(q)&&!names.some(n=>n.toLowerCase().includes(q)))return '';
+    const label=kind==='Commands'?commands[id].name:short(k);
+    const dot=traffic&&kind==='Commands'?'<i class="dot '+(partial(id)?'partial':row?'seen':'')+'" title="'+(partial(id)?'Incomplete decoding':row?'Observed':'Unseen')+'"></i>':'';
+    return '<a href="#'+encodeURIComponent(k)+'" '+(active===k?'aria-current="page"':'')+'>'+(kind==='Commands'?'<small>'+id+'</small>':'')+'<span>'+clean(label)+'</span>'+dot+'</a>';
+  }).join('')||'<p>No matching definitions</p>';
+}
+function table(labels,rows){
+  return '<div class="table"><table><thead><tr>'+labels.map(s=>'<th>'+s+'</th>').join('')+'</tr></thead><tbody>'+
+    rows.map(row=>'<tr>'+row.map(cell=>'<td>'+cell+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+}
+function show(){
+  const key=location.hash.slice(1);
+  active=keys.includes(key)?key:[...roots.keys()].find(k=>roots.get(k)==='15')||keys[0];
+  const id=roots.get(active),fields=messages[active],rows=id?captured(id):traffic?.nested[active];
+  const type=fields?(id?'Command '+id:spec.map_entries.includes(active)?'Map entry':'Message'):'Enum';
+  let html='<div class="tag">'+type+'</div><h2>'+clean(id?commands[id].name:short(active))+'</h2><p><code>'+clean(active)+'</code></p>';
+  if(id&&traffic){
+    html+='<h3>USB captures</h3><div class="facts">';
+    for(const [dir,title] of [['host-to-qc','Host → QC'],['qc-to-host','QC → Host']]){
+      const item=rows?.[dir];
+      const info=Object.entries(item?.actions||{}).map(([a,n])=>clean(a)+' '+fmt(n));
+      if(item?.opaque)info.push(fmt(item.opaque)+' opaque');
+      if(item?.unknown_fields)info.push(fmt(item.unknown_fields)+' with unknown fields');
+      html+='<div>'+title+' · <b>'+fmt(item?.count||0)+'</b><span>'+(info.join(' · ')||(item?'No action recorded':'No messages observed'))+'</span></div>';
+    }
+    html+='</div><p>Counts cover the supplied traces only. A default action can be indistinguishable from an absent tag. Observing a command does not establish its effects.</p>';
+  }
+  if(fields){
+    const related=Object.keys(enums).filter(k=>k.startsWith(active+'.'));
+    if(related.length)html+='<h3>Declared enums</h3>'+related.map(reference).join(' · ');
+    if(fields.length){
+      const tags=['Tag','Field','Type','Encoding'];
+      if(rows)tags.push('To QC','From QC');
+      html+='<h3>Fields · '+fields.length+'</h3>'+table(tags,fields.map(f=>{
+        const rule=f.map?'map':f.repeated?'repeated':f.optional?'optional':f.oneof?'oneof '+f.oneof:f.presence?'explicit presence':'implicit default';
+        const data=[f.id,'<code>'+clean(f.name)+'</code>',f.enum||f.message?reference(f.enum||f.message):clean(f.type),clean(rule)+(f.packed?' · packed':'')];
+        if(rows)for(const dir of ['host-to-qc','qc-to-host'])data.push(fmt(rows[dir]?.fields[f.name]||0));
+        return data;
+      }));
+      if(rows)html+='<p>Each field counts once per decoded USB message'+(id?'':' across all commands, even when repeated')+'. Implicit defaults can be absent.</p>';
+      else if(traffic&&!id)html+='<p>No field observations for this type in the supplied traces.</p>';
+    }
+  }else{
+    html+=table(['Value','Name'],Object.entries(enums[active]).map(([s,n])=>[n,'<code>'+clean(s)+'</code>']));
+  }
+  if(id&&source.sender_methods){
+    const names=methods(id);
+    html+='<h3>Cortex Control sender methods · '+names.length+'</h3>';
+    if(names.length){
+      html+='<div class="methods">'+names.map(s=>'<code>'+clean(s)+'</code>').join('')+'</div>';
+      html+='<p>Names found in '+clean(commands[id].name)+'MessageSender. A method name alone does not identify the action code or prove device support.</p>';
+    }else html+='<p>No matching method names found in this build. Some methods leave no name in the executable.</p>';
+  }
+  const used=Object.keys(messages).filter(k=>messages[k].some(f=>f.message===active||f.enum===active));
+  if(used.length)html+='<h3>Referenced by</h3>'+used.map(reference).join(' · ');
+  html+='<details><summary>Schema and transport</summary><p>Command 0 is undefined. NumberOfMessageTypes is a count marker. The action enum lists shared codes. Each command still needs its own behavior checks.</p>';
+  if(source.sender_methods)html+='<p>'+summary.sender_methods+' sender method names recovered · '+summary.commands_with_methods+' command families with matching names</p>';
+  if(traffic){
+    const s=traffic.summary;
+    html+='<p>'+fmt(s.events)+' USB messages · '+fmt(s.commands_with_fields)+' command families with recognized fields · '+s.observed_root_fields+' of '+s.root_fields+' command fields observed</p>';
+    html+='<p>Checked '+fmt(s.checked_for_nested_fields)+' decoded messages for nested fields and '+fmt(s.checked_for_unknown_fields)+' for unknown fields. Map keys and values are excluded.</p>';
+    if(traffic.other_ids.length)html+='<p>Other IDs in traces · '+traffic.other_ids.join(', ')+'</p>';
+  }
+  for(const [name,f] of Object.entries(source.files))html+='<p>'+clean(name)+' · '+fmt(f.bytes)+' bytes · '+(f.matches_sdk?'matches':'differs from')+' SDK '+clean(source.compared_with)+'<br><code>'+clean(f.sha256)+'</code></p>';
+  if(source.sha256)html+='<p>Executable SHA-256<br><code>'+clean(source.sha256)+'</code></p>';
+  const t=spec.transport;
+  html+='<p>SDK transport · '+t.bytes_per_report+' bytes per HID report · '+t.max_chunk_bytes+' bytes per chunk · host ID '+t.host_report_id+' · device ID '+t.device_report_id+'</p></details>';
+  el('detail').innerHTML=html;
+  el('detail').scrollTop=0;
+  menu();
+  const selected=el('items').querySelector('[aria-current]');
+  if(selected&&window.innerWidth>800)selected.scrollIntoView({block:'nearest'});
+}
+el('query').oninput=menu;
+el('filter').onchange=menu;
+el('kind').onchange=()=>{el('query').value='';menu()};
+window.addEventListener('hashchange',show);
+show();
+</script>
+</body>
+</html>

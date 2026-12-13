@@ -653,7 +653,7 @@ def qc_api(args):
     if args.operation == "wire-spec":
         from lab.qc.wire_spec import schema
 
-        return schema(args.schema)
+        return schema(args.schema, editor=args.editor, traces=args.trace, output=args.out)
     if args.operation == "wire-trace":
         from lab.qc.wire_spec import capture_fields, decode_rows
 
@@ -780,8 +780,11 @@ def parser():
                                                                                            required=True)
     operations.add_parser("capabilities", help="Inventory the installed protocol, SDK and MCP tools")
     operations.add_parser("catalog", help="List models and their parameter metadata")
-    wire = operations.add_parser("wire-spec", help="Describe every reachable wire message and enum offline")
+    wire = operations.add_parser("wire-spec", help="Describe the Quad Cortex wire protocol offline")
     wire.add_argument("--schema", choices=("4.0", "4.1"), default="4.1")
+    wire.add_argument("--editor", type=Path, help="Read and compare descriptors in a local Cortex Control executable")
+    wire.add_argument("--trace", type=Path, action="append", default=[], help="Count a wire-trace JSONL file (repeatable)")
+    wire.add_argument("--out", type=Path, help="Export HTML, JSON and a FileDescriptorSet to a new or empty folder")
     trace = operations.add_parser("wire-trace", help="Decode a local Quad Cortex USBPcap capture")
     trace.add_argument("path", type=Path)
     trace.add_argument("--device", type=int, choices=range(1, 128), required=True, metavar="USB_ADDRESS")
