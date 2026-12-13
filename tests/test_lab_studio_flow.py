@@ -333,6 +333,41 @@ class WorkingLineTest(FlowCase):
 
 
 class PlayTest(FlowCase):
+    def test_only_the_last_pending_selection_is_built_and_a_save_is_never_skipped(self):
+        self.studio.idle_seconds = 60.
+        gate, queued = threading.Event(), threading.Event()
+        built = []
+        original = engine_module.Engine.present
+        inputs = engine_module.Engine.inputs
+
+        def waiting(engine):
+            queued.set()
+            gate.wait(10)
+            return inputs(engine)
+
+        def noting(engine, side, sound, **options):
+            built.append(sound)
+            return original(engine, side, sound, **options)
+
+        self.patch_engine("inputs", waiting)
+        self.patch_engine("present", noting)
+        stalled = self.host.call("inputs")
+        self.assertTrue(queued.wait(5))
+        sounds = [one_row(PLEXI), one_row(V30), one_row(PLEXI, V30), one_row(GREENBACK)]
+        try:
+            for sound in sounds[:3]:
+                self.studio.put("b", Sound("Song", sound, {"kind": "designed"}))
+            saved = self.host.call("save", sounds[2], "Third")
+            self.studio.put("b", Sound("Last", sounds[3], {"kind": "designed"}))
+        finally:
+            gate.set()
+        self.settle()
+        self.assertTrue(stalled.done())
+        self.assertEqual(saved.result()[0]["position"], 0)
+        self.assertEqual(built, sounds[2:])
+        self.assertTrue(self.studio.sound("b").played)
+
+
     def test_a_play_that_fails_does_not_leave_the_desk_saying_it_plays(self):
         self.a_round()
 
@@ -482,9 +517,11 @@ class ShapeTest(FlowCase):
         self.studio.ask("brighter")                       # on the simulated unit this measures as too little
         self.assertEqual(self.studio.difference()[0], "B: Shape knobs not measured where they stand")
         self.settle(30)
-        # Corrected after they were measured: what was measured is not what plays now.
+        # The final listen belongs to the corrected values.
         self.assertIsNotNone(self.studio.sound("b").heard["shaped"]["corrected"])
-        self.assertEqual(self.studio.difference()[0], "B: Shape knobs not measured where they stand")
+        sound = self.studio.sound("b")
+        self.assertEqual(self.studio.evidence(sound)["knobs"], sound.knobs)
+        self.assertNotIn("B: Shape knobs not measured where they stand", self.studio.difference())
 
 
 class RoundsTest(FlowCase):

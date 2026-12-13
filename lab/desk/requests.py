@@ -166,7 +166,7 @@ class Requests:
                 return
             aim, designs = result
             record = {"id": new_id(), "request": text, "aim": aim, "created": now(),
-                      "previous": after, "by": by, "candidates": []}
+                      "previous": after, "by": by, "stage": stage, "candidates": []}
             # The song is the one this request is for, or the one the round it follows was for: never one left
             # over from an earlier, unrelated request.
             song = aim.get("song") or (studio.rounds.get(after) or {}).get("aim", {}).get("song")
@@ -223,13 +223,15 @@ class Requests:
         earlier = []
         for candidate in found["candidates"]:
             sound = studio.store.sound(candidate["sound"])
+            current = studio.evidence(sound)
             earlier.append({"name": sound.name, "differs": candidate["differs"], "chain": describe(sound.chain),
-                            "heard": {key: sound.heard.get(key) for key in ("distortion", "compressed",
-                                                                               "brightness", "tail")}
-                            if sound.heard and "failed" not in sound.heard else None,
+                            "scene": studio.state.scene, "knobs": sound.knobs,
+                            "heard": {key: current.get(key) for key in ("distortion", "compressed", "brightness",
+                                                                       "tail", "brightness_db", "first_rise_ms")}
+                            if current else None,
                             "player_marks": sound.marks, "player_said": [note["text"] for note in sound.notes],
                             "played": sound.played})
-        self.new_round(found["request"], earlier=earlier, by=by, after=found["id"],
+        self.new_round(found["request"], earlier=earlier, by=by, after=found["id"], stage=found.get("stage", False),
                        saying="Designing three more, from what was heard and what you marked…")
 
     def revise(self, sound, text, side="b"):

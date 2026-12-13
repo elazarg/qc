@@ -155,6 +155,26 @@ class BlindPutsBackTest(DeskCase):
         self.assertIn("keeper", self.studio.sound("b").marks)
         self.assertTrue(self.studio.state.status.startswith("A: keeper. A was Work, B was Reference"))
 
+    def test_both_blind_orders_use_the_prepared_pair_and_leaving_for_a_set_keeps_the_chosen_sound(self):
+        self.studio.compare(True)
+        self.pump()
+        for outcome, side in ((.9, "a"), (.1, "b")):
+            with mock.patch.object(self.studio.host, "call", wraps=self.studio.host.call) as sent:
+                with mock.patch("random.random", return_value=outcome):
+                    self.studio.blind()
+                self.studio.select("a")
+                self.pump()
+                calls = [call.args for call in sent.call_args_list]
+                self.assertFalse(any(args[0] in ("show", "present") for args in calls))
+                self.assertIn(("play", side), [args[:2] for args in calls])
+            if outcome == .9:
+                self.studio.reveal()
+        self.studio.setlist(True)
+        self.pump()
+        self.assertEqual((self.studio.state.a, self.studio.state.b), self.ids)
+        self.assertEqual(self.studio.state.side, "b")
+        self.assertFalse(self.studio.state.blind)
+
     def test_unswapped_it_says_which_was_which_and_moves_nothing(self):
         with mock.patch("random.random", return_value=.9):
             self.studio.blind()

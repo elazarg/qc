@@ -197,13 +197,22 @@ def with_trim(chain, trim_db, *, scene=None, measured=False):
 
 # ---- operations, run where the unit is held ----
 
-def audition_reading(engine, chain, knobs, dry, scene, *, stop=None):
+def measure_set(engine, targets, dry, *, stop=None):
+    """Measure each part using the built preset's actual control values, as when saving it."""
+    from lab.tools.common import render
+
+    return {key: measure(render(engine, chain, dry, scene=key[1], knobs=knobs, tail=.5, stop=stop)).to_record()
+            for key, (chain, knobs) in targets.items()}
+
+
+def audition_reading(engine, chain, knobs, dry, scene, *, stop=None, interrupt=False):
     """One short, representative return to set audition level before the long tone analysis."""
     import numpy as np
 
     from lab.hearing.audio import RATE
-    from lab.tools.common import render, with_knobs
+    from lab.tools.common import render
 
+    engine.unit.guard()
     frame = RATE // 10
     audio = np.asarray(dry, dtype=np.float32).reshape(-1, 1)
     frames = len(audio) // frame
@@ -211,7 +220,7 @@ def audition_reading(engine, chain, knobs, dry, scene, *, stop=None):
         energy = np.mean(audio[:frames * frame].reshape(frames, frame) ** 2, axis=1)
         first = int(np.argmax(np.convolve(energy, np.ones(20), mode="valid"))) * frame
         audio = audio[first:first + 20 * frame]
-    result = measure(render(engine, with_knobs(chain, knobs), audio, scene=scene, tail=.4, stop=stop))
+    result = measure(render(engine, chain, audio, scene=scene, knobs=knobs, tail=.4, stop=stop, interrupt=interrupt))
     return {"loudness_lufs": result.lufs, "true_peak_db": result.true_peak_db, "level_db": result.rms_db,
             "clipped": result.clipped}
 
@@ -260,19 +269,25 @@ def part_offset(name):
 
 
 def with_output_trim(chain, requested):
-    """Move terminal lane levels together within the unit's bounds, when they are shared across scenes."""
+    """Move terminal lane levels together within the unit's bounds across all scenes."""
     rows = {r: dict(chain.rows[r].output) for r in output_rows(chain)}
     stored = {r: output.get(catalog.LANE_VOLUME, leveling.norm_of(0.)) for r, output in rows.items()}
-    if not stored or any(not isinstance(value, (int, float)) for value in stored.values()):
+    if not stored:
         return chain, 0.
-    before = {r: leveling.db_of(value) for r, value in stored.items()}
-    floor = min(0., leveling.db_range()[0] - min(before.values()))
-    ceiling = max(0., CEILING_DB - max(before.values()))
+    before = [leveling.db_of(v) for value in stored.values()
+              for v in (value if isinstance(value, tuple) else (value,))]
+    floor = min(0., leveling.db_range()[0] - min(before))
+    ceiling = max(0., CEILING_DB - max(before))
     applied = max(floor, min(ceiling, requested))
-    if abs(applied) < .2:
+    if abs(applied) < .05:
         return chain, 0.
+
+    def shifted(v):
+        return leveling.norm_of(leveling.db_of(v) + applied)
+
     for r, output in rows.items():
-        output[catalog.LANE_VOLUME] = leveling.norm_of(before[r] + applied)
+        value = stored[r]
+        output[catalog.LANE_VOLUME] = tuple(map(shifted, value)) if isinstance(value, tuple) else shifted(value)
         chain = chain.with_row(r, replace(chain.rows[r], output=tuple(output.items())))
     return chain, applied
 
@@ -328,10 +343,10 @@ def _trim(chain, change_db):
 
 def fit_music(engine, chain, knobs, dry, scene, target, *, stop=None):
     """An independently verified clean trim for the scene being played, plus the measured result."""
-    from lab.tools.common import render, with_knobs
+    from lab.tools.common import render
 
     def read(candidate):
-        return measure(render(engine, with_knobs(candidate, knobs), dry, scene=scene, tail=.5, stop=stop))
+        return measure(render(engine, candidate, dry, scene=scene, knobs=knobs, tail=.5, stop=stop))
 
     before = read(chain)
     if before.lufs is None or before.clipped:
@@ -540,7 +555,7 @@ class LevelsTool(Tool):
                     studio.state.revision, studio.state.scene, studio.phrase_key(), fresh.knobs):
                 self.say("The sound, scene, phrase or music reference changed. Fit it again.")
                 return
-            measured = {**evidence, "phrase": studio.phrase_key(), "digest": chain.digest(), "scene": scene or 0,
+            measured = {**evidence, "phrase": studio.phrase_key(), "digest": chain.audio_key(), "scene": scene or 0,
                         "knobs": dict(sound.knobs)}
             if chain == sound.chain:
                 fresh.origin["music_fit"] = measured

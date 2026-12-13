@@ -131,6 +131,7 @@ class Store:
     def __init__(self, folder):
         self.folder = Path(folder)
         self.aside = []
+        self.revisions = {}
         for name in ("sounds", "songs", "phrases"):
             (self.folder / name).mkdir(parents=True, exist_ok=True)
 
@@ -138,6 +139,7 @@ class Store:
 
     def save(self, sound):
         write_whole(self.folder / "sounds" / f"{sound.id}.json", json.dumps(sound.to_record(), indent=1))
+        self.revisions[sound.id] = self.revisions.get(sound.id, 0) + 1
         return sound
 
     def sound(self, sound_id):

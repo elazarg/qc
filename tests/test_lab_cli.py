@@ -234,7 +234,8 @@ class SimulatedUnitTest(Home):
         self.assertGreater(found["preset_reads_per_switch"]["median"], 0)
         self.assertGreater(found["position_reads_per_switch"]["median"], 0)
         again = result("time-switch", "--simulated", "--switches", "1")
-        self.assertEqual(again["made_ready_by"], "recalling what an earlier run built")
+        # A second simulated process has an empty unit, even when the local index survives.
+        self.assertEqual(again["made_ready_by"], "building it")
         code, _, err = run("time-switch", "--simulated", "--switches", "0")
         self.assertEqual(code, 1)
         self.assertIn("at least once", err)
@@ -249,6 +250,7 @@ class SimulatedUnitTest(Home):
         self.assertIsNone(engine.mode)
         self.assertTrue(all(row.inlet == 0 for row in unit.read().rows))    # no input left connected
         self.assertEqual(len(found["each"]), 2)
+        self.assertEqual(cli.time_switch(engine, 1)["made_ready_by"], "recalling what an earlier run built")
         engine.close()
 
     def test_record_to_a_file_refuses_one_that_exists(self):

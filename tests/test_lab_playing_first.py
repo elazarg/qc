@@ -31,6 +31,37 @@ class PresentTest(EngineCase):
         self.engine.play("b", "guitar")
         self.assertEqual(self.engine.mode, "guitar")
 
+    def test_a_save_uses_the_present_or_cached_chain_without_adding_the_blocks_again(self):
+        sound = chain(PLEXI, V30)
+        self.engine.present("b", sound)
+        for name in ("Here", "Cached"):
+            if name == "Cached":
+                self.engine.present("b", sound)
+                self.engine.keep()
+                self.engine.present("b", chain(HIWATT, V30))
+            self.device.log.clear()
+            self.engine.save(sound, name)
+            self.assertNotIn("add", self.writes())
+            self.assertEqual(self.writes().count("save"), 1)
+
+    def test_a_new_sound_starts_at_its_own_level_and_keeps_scene_mutes(self):
+        from dataclasses import replace
+        from qc_mcp import leveling
+
+        self.engine.present("b", chain(PLEXI, V30))
+        self.engine.play("b", "guitar")
+        self.engine.level("b", 6.)
+        base = chain(HIWATT, V30)
+        mutes = (0., 1.) * 4
+        row = replace(base.rows[0], output=((catalog.LANE_MUTE, mutes),))
+        song = base.with_row(0, row)
+        self.assertEqual(song.scenes_in_use(), 8)
+        self.engine.present("b", song, initial=(0., None, 1, {}))
+        output = dict(self.unit.read().rows[0].output)
+        self.assertEqual(output[catalog.LANE_MUTE], mutes)
+        self.assertAlmostEqual(leveling.db_of(output[catalog.LANE_VOLUME]), 0., places=3)
+        self.assertEqual(self.unit.scene(), 1)
+
     def test_a_small_change_is_written_in_place_and_the_guitar_stays_connected(self):
         first = chain(PLEXI, V30, **{str(PLEXI): {"GAIN": 5}})
         self.engine.present("b", first)
@@ -59,7 +90,7 @@ class PresentTest(EngineCase):
         first, other = chain(PLEXI, V30), chain(HIWATT, GREENBACK)
         self.engine.present("b", first)
         self.assertTrue(self.engine.keep())
-        self.assertIsNotNone(self.slots.cached(first.digest()))
+        self.assertIsNotNone(self.slots.cached(first.slot_key()))
         self.assertFalse(self.engine.keep())                 # once
         self.engine.present("a", other)                     # a sound of its own: built
         self.assertEqual(self.engine.present("b", first), "recall")
@@ -70,7 +101,7 @@ class PresentTest(EngineCase):
         self.engine.play("b", "guitar")
         self.device.log.clear()
         self.assertEqual(self.engine.present("a", other), "build")       # never written over the first in place
-        self.assertIsNotNone(self.slots.cached(first.digest()))          # the one left was stored on the way
+        self.assertIsNotNone(self.slots.cached(first.slot_key()))          # the one left was stored on the way
         self.assertEqual(self.engine.present("b", first), "recall")
         self.assertEqual(self.engine.present("a", other), "recall")
         self.assertEqual(self.engine.mode, "guitar")                     # and the guitar goes on through each
@@ -81,8 +112,8 @@ class PresentTest(EngineCase):
         self.engine.present("b", played)
         self.engine.play("b", "guitar")
         self.assertTrue(self.engine.cache(song))
-        self.assertIsNotNone(self.slots.cached(song.digest()))
-        self.assertIsNotNone(self.slots.cached(played.digest()))         # stored on the way out
+        self.assertIsNotNone(self.slots.cached(song.slot_key()))
+        self.assertIsNotNone(self.slots.cached(played.slot_key()))         # stored on the way out
         held = self.unit.read()
         self.assertAlmostEqual(held.block(0, 0).display(gain(PLEXI)), 5, places=2)    # back on the one played
         self.assertNotEqual(held.rows[0].inlet, 0)                       # and the guitar goes in again
@@ -103,7 +134,7 @@ class PresentTest(EngineCase):
         stop.set()
         with self.assertRaises(Stopped):
             self.engine.cache(chain(HIWATT, GREENBACK), stop=stop)
-        self.assertIsNone(self.slots.cached(chain(HIWATT, GREENBACK).digest()))
+        self.assertIsNone(self.slots.cached(chain(HIWATT, GREENBACK).slot_key()))
         self.assertEqual(self.unit.read().block(0, 0).model, PLEXI)
 
     def test_a_sound_whose_output_volume_differs_by_scene_is_built_and_played_with_each_scene_at_its_own_level(self):
@@ -135,6 +166,21 @@ class PresentTest(EngineCase):
 
 
 class VolumeTest(unittest.TestCase):
+    def test_level_routing_and_names_have_the_right_scope_for_reuse(self):
+        from dataclasses import replace
+        from lab.tools.levels import with_volume
+
+        base = chain(V30)
+        louder = with_volume(base, 6.)[0]
+        self.assertEqual(base.digest(), louder.digest())
+        self.assertNotEqual(base.slot_key(), louder.slot_key())
+        self.assertNotEqual(base.audio_key(), louder.audio_key())
+        self.assertNotEqual(base.audio_key(), base.with_row(0, replace(base.rows[0], inlet=7)).audio_key())
+        named = replace(base, labels=("Verse", "Solo"))
+        self.assertNotEqual(base.slot_key(), named.slot_key())
+        self.assertEqual(base.audio_key(), named.audio_key())
+
+
     def test_volume_moves_the_output_faders_then_a_clean_trim_and_never_the_amp(self):
         from lab.qc.unit import CEILING_DB
         from lab.tools.levels import volume_of, with_volume

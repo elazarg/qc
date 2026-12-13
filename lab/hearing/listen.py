@@ -145,7 +145,11 @@ def listen(rig, audio, chain, dry, offset, *, stop=None, scene=0):
     if len(returned) < len(tones):
         raise RuntimeError("The unit returned less audio than was sent.")
     usable(returned, "the test tones")
-    found = probe.analyse(returned)
+    try:
+        found = probe.analyse(returned)
+    except probe.MissingTone:
+        # Keep the usable phrase measurements. A missing fundamental says nothing about distortion.
+        return heard(dry, loud, soft, tail, soft_gated=soft_gated)
     if found.click_ms is not None and found.click_ms < -EARLY_MS:
         raise RoundTripChanged(
             f"The test click came back {-found.click_ms:.1f} ms before the measured USB round trip allows, so the "

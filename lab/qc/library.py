@@ -96,7 +96,7 @@ def _write(path, record):
     os.replace(spare, path)
 
 
-def directory(engine, *, stop=None, factory=False, folder=None):
+def directory(engine, *, stop=None, factory=False, folder=None, opening=False):
     """Read the unit's presets where the unit is held, remember them, and return them (see `entries`).
 
     A listing without My Presets is a read that failed: it raises and the
@@ -105,7 +105,8 @@ def directory(engine, *, stop=None, factory=False, folder=None):
     if stop is not None and stop.is_set():
         raise Stopped("Stopped.")
     device = engine.unit.device
-    listing = device.list_directory()
+    listing = ({"presets": list(engine.slots.directory.values())} if opening and engine.slots.directory
+               else device.list_directory())
     if not listing or not any(row.get("key") == MY_PRESETS for row in listing.get("presets", [])
                               if user_setlist(row)):
         raise RuntimeError("The Quad Cortex did not list its setlists. The presets read before were kept.")

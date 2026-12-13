@@ -22,7 +22,7 @@ import tkinter as tk
 from lab.sound.knobs import KNOBS
 from lab.desk.hints import hint
 from lab.desk.theme import ACCENT, DARK, DIM, FONT, PAPER, RULE, SUBTLE, TONE_A, TONE_B
-from lab.tools.common import WIDTH, Chips, Tool, button, disclosure, label, render_many
+from lab.tools.common import WIDTH, Chips, Tool, button, disclosure, label, render
 from lab.tools.search import BANDS, describe
 
 
@@ -132,9 +132,10 @@ def difference(before, after):
 
 # ---- operations, run where the unit is held ----
 
-def contrast(engine, a, b, dry, *, stop=None):
+def contrast(engine, a, b, dry, scene=0, knobs=(None, None), *, stop=None):
     """The phrase through A and through B, silently, and how B differs."""
-    first, second = render_many(engine, [(a, None), (b, None)], dry, tail=1., stop=stop)
+    first = render(engine, a, dry, scene=scene, knobs=knobs[0], stop=stop)
+    second = render(engine, b, dry, scene=scene, knobs=knobs[1], stop=stop)
     found = difference(first, second)
     return {"spectrum_db": list(found.spectrum_db), "perceptual_delta": [list(item) for item in found.perceptual_delta]}
 

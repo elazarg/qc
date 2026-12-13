@@ -221,7 +221,7 @@ def time_switch(engine, switches=10, *, stop=None):
 
     from lab.sound import catalog
     from lab.sound.chain import Block, Chain, Row
-    from lab.qc.engine import MULTI_OUT, pair
+    from lab.qc.engine import MULTI_OUT
     from lab.qc.unit import Stopped
 
     class Counting:
@@ -253,9 +253,9 @@ def time_switch(engine, switches=10, *, stop=None):
     device = unit.device
     counting = unit.device = Counting(device)
     try:
-        cached = engine.slots.cached(pair(a, b).digest()) is not None
         began = clock()
         compared = engine.show(a, b, stop=stop)
+        cached = engine.rig.recalled
         ready = clock() - began
         began = clock()
         engine.play("a", "phrase", silence)

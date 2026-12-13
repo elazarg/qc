@@ -81,10 +81,10 @@ class LarderTest(unittest.TestCase):
         self.assertEqual([block.model for _, _, block, _ in cuts], [PLEXI, V30, DELAY])
         for index, (_, _, _, cut) in enumerate(cuts):
             self.assertEqual([block.bypass for _, _, block in cut.blocks], [False] * (index + 1) + [True] * (2 - index))
-        self.assertEqual(cuts[-1][3].digest(), dish.digest())                  # the last is the dish itself
+        self.assertEqual(cuts[-1][3].audio_key(), dish.audio_key())                  # the last is the dish itself
         off = dish.with_block(0, 1, Block(V30, dish.block(0, 1).params, True))
         cuts = stations(off)
-        self.assertEqual(cuts[0][3].digest(), cuts[1][3].digest())    # left out: it leaves as it came in
+        self.assertEqual(cuts[0][3].audio_key(), cuts[1][3].audio_key())    # left out: it leaves as it came in
 
     def test_what_a_station_did_is_named_for_what_was_measured_largest_first(self):
         record = {"brightness_db": -4., "low_end_db": .5, "compression": .3, "probe": {"distortion_db": -20.,
@@ -118,7 +118,7 @@ class LineListeningTest(StudioCase):
 
         def counting(name, *args, **options):
             if name in ("hear", "hear_shaped"):
-                asked.append(args[0].digest())
+                asked.append(args[0].audio_key())
             return call(name, *args, **options)
 
         patcher = mock.patch.object(self.studio.host, "call", counting)
@@ -150,7 +150,7 @@ class LineListeningTest(StudioCase):
         self.studio.put("b", Sound("Hiwatt, another cab setting", changed, {"kind": "designed"}))
         self.until(lambda: None not in line.known(self.studio.sound("b")), 60, "the line again")
         self.settle()
-        cuts = [cut.digest() for _, _, _, cut in stations(changed)]
+        cuts = [cut.audio_key() for _, _, _, cut in stations(changed)]
         self.assertNotIn(cuts[0], asked)                       # the amp's cut is as it was
         self.assertIn(cuts[1], asked)
 

@@ -47,6 +47,11 @@ class SetlistTest(StudioCase):
         self.settle()
         self.assertIn(design.sections("stage"), asked[0])
         self.assertNotIn(design.sections("stage"), asked[1])
+        self.studio.sets.pick(0)
+        self.settle()
+        self.studio.round_forward()
+        self.settle()
+        self.assertIn(design.sections("stage"), asked[2])
 
     def test_a_songs_line_names_its_parts_in_the_order_the_footswitches_hold_them(self):
         sound = Sound("Numb", replace(chain(PLEXI, V30), labels=("Verse", "Chorus", "", "Solo")),
@@ -97,6 +102,30 @@ class SetlistTest(StudioCase):
         self.assertTrue((self.folder / (FILE + ".bad")).exists())
         self.assertEqual(sets.current()["items"], [])
 
+    def test_an_unfinished_request_can_be_retried_after_reopening(self):
+        sets = self.studio.sets
+        sets.current()["items"].append({"request": "Song"})
+        sets.keep()
+        again = Setlists(self.studio)
+        self.studio.assistant.run = lambda *args, **options: a_round()
+        item = again.current()["items"][0]
+        self.assertEqual(again.status(item), "failed")
+        again.pick(0)
+        self.settle()
+        self.assertEqual(again.status(item), "ideas")
+
+    def test_when_setting_aside_an_incomplete_set_fails_the_file_is_never_overwritten(self):
+        from unittest.mock import patch
+        from pathlib import Path
+
+        path = self.folder / FILE
+        path.write_text('{"sets":[{}]}', encoding="utf-8")
+        with patch.object(Path, "rename", side_effect=OSError("Locked")):
+            sets = Setlists(self.studio)
+        with self.assertRaises(OSError):
+            sets.keep()
+        self.assertEqual(path.read_text(encoding="utf-8"), '{"sets":[{}]}')
+
     def test_the_set_is_saved_to_the_unit_in_its_order_numbered(self):
         sets = self.studio.sets
         for name, models in (("First song", (PLEXI, V30)), ("Second song", (HIWATT, V30))):
@@ -110,7 +139,7 @@ class SetlistTest(StudioCase):
         self.assertEqual([found["name"] for found in saved], ["01 First song", "02 Second song"])
         self.assertLess(saved[0]["slot"]["position"], saved[1]["slot"]["position"])
         self.assertIn("1 without a sound yet", self.studio.state.status)
-        self.assertEqual([sets.status(item) for item in sets.current()["items"]], ["saved", "saved", "waiting"])
+        self.assertEqual([sets.status(item) for item in sets.current()["items"]], ["saved", "saved", "failed"])
 
 
 class SetLevelsTest(StudioCase):
@@ -146,6 +175,66 @@ class SetLevelsTest(StudioCase):
             self.assertEqual(new.parent, old.id)                        # a new version of the song's sound
             self.assertEqual(new.chain.block(0, 0), old.chain.block(0, 0))
         self.assertIn("LUFS", self.studio.state.status)
+
+    def test_moving_a_song_during_measurement_does_not_replace_another_songs_sound(self):
+        sets = self.choose(chain(V30, gain_db=-8.), chain(V30))
+        items = sets.current()["items"]
+        original = [item["sound"] for item in items]
+        sets.match_levels()
+        sets.move(0, 1)
+        self.settle()
+        self.assertEqual([item["sound"] for item in items], original[::-1])
+        self.assertFalse(sets.matched())
+
+    def test_scene_faders_are_matched_without_losing_their_offsets_and_another_phrase_needs_a_new_match(self):
+        from qc_mcp import leveling
+        from lab.sound import catalog
+        from support import phrase
+
+        song = chain(V30)
+        values = tuple(map(leveling.norm_of, (0., 3.) * 4))
+        changing = song.with_row(0, replace(song.rows[0], output=((catalog.LANE_VOLUME, values),)))
+        sets = self.choose(chain(V30, gain_db=-8.), changing)
+        sets.match_levels()
+        self.settle(60)
+        self.assertTrue(sets.matched(), self.studio.state.status)
+        songs = [self.studio.store.sound(item["sound"]) for item in sets.current()["items"]]
+        quiet, loud = self.loudness(songs)
+        self.assertLess(abs(quiet - loud), 1.)
+        faders = dict(songs[1].chain.rows[0].output)[catalog.LANE_VOLUME]
+        self.assertAlmostEqual(leveling.db_of(faders[1]) - leveling.db_of(faders[0]), 3., delta=.1)
+        self.studio.use_phrase("another", phrase())
+        self.assertFalse(sets.matched())
+
+    def test_retry_after_an_interrupted_save_keeps_the_confirmed_prefix_and_checks_shape(self):
+        from unittest.mock import patch
+        from lab.qc.engine import Engine
+
+        sets = self.choose(chain(PLEXI, V30), chain(HIWATT, V30))
+        first, second = sets.current()["items"]
+        second["request"] = "Artist / Title"
+        writes = []
+        save = Engine.save
+
+        def interrupted(engine, chain, name, knobs):
+            writes.append(name)
+            if len(writes) == 2:
+                raise RuntimeError("Interrupted")
+            return save(engine, chain, name, knobs)
+
+        with patch.object(Engine, "save", interrupted):
+            sets.save_set()
+            self.settle()
+            self.assertEqual(sets.status(first), "saved")
+            self.assertEqual(sets.status(second), "chosen")
+            sets.save_set()
+            self.settle()
+        self.assertEqual(writes, ["01 Song 1", "02 Artist Title", "02 Artist Title"])
+        self.assertEqual(sets.status(second), "saved")
+        sound = self.studio.store.sound(first["sound"])
+        sound.knobs = {"drive": .5}
+        self.studio.store.save(sound)
+        self.assertEqual(sets.status(first), "chosen")
 
     def test_a_song_is_matched_by_its_first_part_and_its_solo_keeps_its_lift(self):
         from lab.tools.common import heard_chain
@@ -205,6 +294,21 @@ class SetReadyTest(StudioCase):
         self.until(lambda: presented, 30, "the song put up")
         self.assertEqual(presented, ["recall"])
 
+    def test_songs_are_readied_without_a_phrase_and_the_dot_expires_on_eviction(self):
+        self.studio.phrase = None
+        sets = self.studio.sets
+        for model in (PLEXI, HIWATT):
+            sound = Sound("Song", chain(model, V30), {"kind": "designed"})
+            self.studio.store.save(sound)
+            sets.current()["items"].append({"request": "Song", "sound": sound.id})
+        self.studio.setlist(True)
+        sets.pick(0)
+        items = sets.current()["items"]
+        self.until(lambda: all(sets.is_ready(item) for item in items))
+        for i in range(32):
+            self.host.call("cache", chain(V30, gain_db=-.3 * (i + 1))).result(10)
+        self.assertFalse(sets.is_ready(items[1]))
+
     def test_nothing_is_readied_while_the_set_is_closed(self):
         sound = Sound("One", chain(PLEXI, V30), {"kind": "designed"})
         self.studio.store.save(sound)
@@ -214,6 +318,36 @@ class SetReadyTest(StudioCase):
 
 
 class SetlistDeskTest(DeskCase):
+    def test_song_actions_fit_beside_shape_and_changing_one_row_leaves_the_others_alone(self):
+        from lab.desk.theme import GLYPH
+        from support import phrase
+
+        self.studio.use_phrase("test", phrase())
+        self.studio.setlist(True)
+        sets = self.studio.sets
+        for i in range(5):
+            sound = Sound(f"British Crunch {i}", chain(PLEXI, V30), {"kind": "designed"})
+            self.studio.store.save(sound)
+            sets.current()["items"].append({"request": f"A song for Friday {i}", "sound": sound.id})
+        sets.pick(0)
+        self.pump()
+        self.desk.toggle("Shape")
+        view = self.desk.setlist_view
+        for size in (SMALLEST_SIZE, DEFAULT_SIZE):
+            self.resize(size)
+            self.pump()
+            actions = [w for w in view.rows[0].winfo_children()
+                       if "text" in w.keys() and w["text"] in (GLYPH["use"], GLYPH["not this"])]
+            self.assertEqual(len(actions), 2)
+            for part in (view.level, view.save, *actions):
+                self.assertTrue(part.winfo_ismapped() and inside(part, self.root))
+                self.assertGreaterEqual(part.winfo_width(), part.winfo_reqwidth())
+        first, second = view.rows[:2]
+        sets.current()["items"][1]["request"] = "Another song"
+        self.desk.paint()
+        self.assertIs(view.rows[0], first)
+        self.assertIsNot(view.rows[1], second)
+
     def test_the_set_takes_as_place_beside_the_sound_and_its_songs_are_picked_there(self):
         self.studio.assistant.run = lambda *args, **options: a_round()
         self.put("b", Sound("Trying", chain(PLEXI, V30), {"kind": "designed"}))

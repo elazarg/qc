@@ -344,7 +344,7 @@ class SimAudio:
             if (lane.in_portid, lane.out_portid) != (12, 14):
                 continue
             control = lane.output_control[0].params if len(lane.output_control) else []
-            if len(control) > catalog.LANE_MUTE and control[catalog.LANE_MUTE].param_values[0].float_value >= .5:
+            if len(control) > catalog.LANE_MUTE and self.unit._targets(control[catalog.LANE_MUTE])[0].float_value >= .5:
                 continue
             point = lane.split_control_points[0]
             if 0 <= point.split < point.mix and lane.row % 2 == 0:

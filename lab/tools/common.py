@@ -43,25 +43,32 @@ from lab.desk.theme import ACCENT, CHOSEN, DIM, FONT, INK, PAPER, RULE, SOFT, SU
 
 # ---- operations, run where the unit is held ----
 
-def render(engine, chain, dry, *, scene=None, tail=1., stop=None):
+def render(engine, chain, dry, *, scene=None, tail=1., stop=None, knobs=None, interrupt=False):
     """What `chain` returns for the mono phrase `dry`, stereo, lined up with it, plus `tail` seconds after.
 
     Silent in the room: the chain is fed from the computer and returned to it. Whatever the desk was playing
     stops, and the desk shows its sounds again the next time it plays.
     """
+    channel = engine._dry() if interrupt else None
     engine.quiet()
     if engine.offset is None:
         engine.measure_round_trip()
     try:
         slot, held = engine.rig.ready(chain, stop=stop)
+        if knobs:
+            from lab.sound.knobs import apply
+
+            held = apply(held, knobs)
         engine.rig.connect(held, routed(chain, *USB).routes)
         if scene is not None and engine.unit.scene() != scene:
             engine.unit.select_scene(scene)
         engine.unit.guard()
         # A little more than the tail asked for, so that the round trip's delay can be taken off.
+        engine.audio.interrupt = channel
         raw = engine.audio.reamp(np.asarray(dry, dtype=np.float32), tail=tail + .3, cancel=stop)
         engine.unit.guard()
     finally:
+        engine.audio.interrupt = None
         engine.shown = None
     wanted = len(dry) + round(tail * RATE)
     returned = np.asarray(raw[engine.offset:engine.offset + wanted], dtype=np.float32)

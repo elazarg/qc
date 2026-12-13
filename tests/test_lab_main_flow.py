@@ -48,7 +48,7 @@ class MainFlowTest(StudioCase):
         self.assertEqual((studio.sound("b").name, studio.state.shown), ("One", "single"))
         for design in designs:
             self.assertNotIn("failed", design.heard, design.name)
-            self.assertEqual(design.heard["digest"], design.chain.digest())
+            self.assertEqual(design.heard["digest"], design.chain.audio_key())
         harmonics = [design.heard["probe"]["distortion_db"] for design in designs]
         self.assertEqual(harmonics, sorted(harmonics))          # more gain was heard as more distortion
         self.assertGreater(harmonics[2] - harmonics[0], 6)

@@ -31,7 +31,7 @@ from lab.sound.chain import INTERNAL, MULTI_OUT, Chain, Row, differences, routed
 from lab.hearing.listen import RoundTripChanged, calibrate, calibration, listen
 from lab.qc.rig import Rig, held_silent
 from lab.qc.slots import cache_name
-from lab.qc.unit import CEILING_DB, same_slot
+from lab.qc.unit import CEILING_DB, Moved, same_slot
 
 USB_IN = 12
 PHRASE_MODES = ("phrase", "once")   # the phrase round and round, or once through; "guitar" is the guitar input
@@ -163,7 +163,7 @@ class Engine:
 
     # ---- one sound, to play (docs/PLAYING_FIRST.md) ----
 
-    def present(self, side, chain, *, revision=False, stop=None):
+    def present(self, side, chain, *, revision=False, stop=None, initial=None, background=False):
         """Put the sound on one side on the unit to be played, the quickest way there is, and keep playing what
         was playing. Returns how: "same", "in place", "recall" or "build".
 
@@ -179,7 +179,7 @@ class Engine:
             self.wanted[side] = None
         self.sides[side] = chain
         self.single = True
-        digest = chain.digest()
+        digest = chain.slot_key()
         here = self.present_chain if self._presenting() else None
         known = self.snapshots.get(digest)
         cached = self.slots.cached(digest) is not None
@@ -205,21 +205,30 @@ class Engine:
             if here is not None:
                 self._store_present()           # leaving it: coming back is then a recall
             if cached:
-                slot, held = self.rig.ready(chain, stop=stop)
-                how = "recall"
+                slot, held = self.rig.ready(chain, stop=stop, background=background)
+                how = "recall" if self.rig.recalled else "build"
             else:
-                slot, held = self.rig.build(chain, stop=stop, store=False)
+                slot, held = self.rig.build(chain, stop=stop, store=False, background=background)
                 how = "build"
         self.present_chain, self.on_unit, self.active = chain, side, side
         self.shown = ("single", self.unit.slot, held)
         own = held_silent(chain)
-        self.bases[side] = replace(held, rows=tuple(replace(row, inlet=0, output=mine.output)
-                                                    for row, mine in zip(held.rows, own.rows)))
-        self.knobs[side] = {}
+        if how == "same" and known is not None:
+            self.bases[side] = known
+        else:
+            self.bases[side] = replace(held, rows=tuple(replace(row, inlet=0, output=mine.output)
+                                                        for row, mine in zip(held.rows, own.rows)))
+            self.knobs[side] = {}
         self.snapshots.pop(digest, None)
         self.snapshots[digest] = self.bases[side]
         while len(self.snapshots) > SNAPSHOTS:
             self.snapshots.pop(next(iter(self.snapshots)))
+        if initial is not None:
+            level, limit, self.chosen_scene, knobs = initial
+            self._set_level(side, level, limit)
+            if knobs or self.knobs.get(side):
+                self.turn(side, knobs)
+            self._keep_scene()
         if self.mode is not None:
             self._play(side, self.mode, None)
         return how
@@ -233,8 +242,10 @@ class Engine:
         """Store the sound on the unit into a cache slot, when it was built or changed in place and is not cached:
         coming back to it is then a recall. Done while the guitar is idle (it takes the guitar off for a moment);
         never while the phrase plays. Returns whether it stored."""
-        if not self._presenting() or self.mode in PHRASE_MODES:
+        if not self.single or not self.shown or self.mode in PHRASE_MODES or self._playing_now():
             return False
+        if not self._presenting():
+            raise Moved("The player selected another preset.")
         mode, side = self.mode, self.on_unit
         if not self._store_present():
             return False
@@ -244,39 +255,59 @@ class Engine:
                 self.turn(side, *self.wanted[side])
         return True
 
+    def _playing_now(self):
+        watch = self.audio.watching
+        return watch is not None and watch.quiet_for() < 1.
+
     def cache(self, chain, *, stop=None):
         """Build a sound that is not on show into a cache slot, so that putting it up later is a recall (the songs of
         a set, docs/PLAYING_FIRST.md). The sound being played is stored first if it is not cached, and recalled
         after, as `keep` leaves it; a stop ends the build and still brings it back. Only while one sound is played
         alone, never while the phrase plays. Returns whether the sound is in the cache now."""
-        if self.slots.cached(chain.digest()) is not None:
-            return True
-        presented = self.present_chain if self._presenting() else None
-        if not self.single or self.mode in PHRASE_MODES:
+        from lab.hearing.audio import Played
+
+        if not self.single or self.mode in PHRASE_MODES or self.shown is None:
             return False
+        if not self._presenting():
+            raise Moved("The player selected another preset.")
+        if self.slots.cached(chain.slot_key()) is not None:
+            return True
+        engine = self
+
+        class Interrupted:
+            def is_set(self):
+                if engine._playing_now():
+                    raise Played("The guitar was played.")
+                return stop is not None and stop.is_set()
+
+        cancel = Interrupted()
+        if cancel.is_set():
+            from lab.qc.unit import Stopped
+
+            raise Stopped("Stopped.")
+        presented, side = self.present_chain, self.on_unit
         if chain == presented:
-            self.keep()                         # the sound being played: stored where it is
-            return self.slots.cached(chain.digest()) is not None
-        side = self.on_unit
-        if presented is not None:
-            self._store_present()
+            self.keep()
+            return self.slots.cached(chain.slot_key()) is not None
+        self._store_present()
         try:
-            self.rig.build(chain, stop=stop)
+            self.rig.build(chain, stop=cancel, background=True)
         finally:
-            if presented is not None:
-                self.shown = None               # the unit is on the new slot: the sound comes back by a recall
-                self.present(side, presented)
-                if self.wanted[side] is not None and self.wanted[side][0]:
-                    self.turn(side, *self.wanted[side])      # its Shape knobs, as they were
+            # Never recall over a preset selected during the build, including on cancellation.
+            self.unit.guard()
+            self.shown = None
+            self.present(side, presented, background=True)
+            if self.wanted[side] is not None and self.wanted[side][0]:
+                self.turn(side, *self.wanted[side])
         return True
 
     def _store_present(self):
         """Store the sound on the unit into a cache slot when it is not cached, its inputs disconnected. The unit is
         left on that slot, silent. Returns whether it stored."""
         chain = self.present_chain
-        if self.slots.cached(chain.digest()) is not None:
+        if self.slots.cached(chain.slot_key()) is not None:
             return False
-        digest, side = chain.digest(), self.on_unit
+        digest, side = chain.slot_key(), self.on_unit
         held = self.unit.read()
         base = self.bases[side]
         silent = replace(base, rows=tuple(replace(row, inlet=0, outlet=now.outlet)
@@ -317,7 +348,7 @@ class Engine:
         if base is None or row >= len(base.rows):
             return 0.
         value = dict(base.rows[row].output).get(MUTE)
-        return 1. if isinstance(value, (int, float)) and value >= .5 else 0.
+        return value if value is not None else 0.
 
     def _on_shown(self):
         """Whether the unit is on the slot A and B were made ready on."""
@@ -333,12 +364,16 @@ class Engine:
 
     # ---- playing ----
 
-    def play(self, side, mode, phrase=None, strings=None):
+    def play(self, side, mode, phrase=None, strings=None, prepared=False):
         """Hear one side: from the guitar (`mode` "guitar") or from the recorded phrase ("phrase"). With `strings`,
         the dry guitar is watched while the guitar plays, so that `watch` can say how long the strings have been
         quiet; it holds until a play says otherwise."""
         if strings is not None:
             self.watch_strings = strings
+        if prepared and self.mode == mode and side == self.active and self._presenting():
+            self._loop(mode, phrase)
+            self._strings(mode)
+            return {"side": side, "mode": mode}
         if self.shown is not None and self.shown[0] == "pair" and not self._on_shown():
             self.shown = None           # the unit is elsewhere: the prepared A/B rows are not there to route
         if self.single and self.sides[side] is not None and (side != self.on_unit or not self._presenting()):
@@ -492,7 +527,7 @@ class Engine:
         if self.loop is not None:
             self.loop.stop()
             self.loop = self.loop_phrase = None
-        if (self.mode is not None or self.connected) and self.slots.ours(self.unit.position()):
+        if (self.mode is not None or self.connected) and self._on_ours() and self.slots.ours(self.unit.slot):
             held = self.unit.read()
             if any(row.inlet not in INTERNAL for row in held.rows):
                 self.unit.apply(held.with_routes([(0 if row.inlet not in INTERNAL else row.inlet, row.outlet)
@@ -544,6 +579,12 @@ class Engine:
     def level(self, side, db, *, peak_limit=None):
         """Set the level a side is played at. `listening`, when set, maps what is asked to what is played (the
         Levels window's listening level); the result stays within the floor and the ceiling."""
+        before = self.levels[side]
+        self._set_level(side, db, peak_limit)
+        if self.mode is not None and side == self.active and abs(self.levels[side] - before) > .05:
+            self.play(side, self.mode)
+
+    def _set_level(self, side, db, peak_limit):
         self.asked[side] = db
         self.peak_limits[side] = peak_limit
         played = self.listening(db) if self.listening else db
@@ -553,10 +594,7 @@ class Engine:
         ceiling = CEILING_DB - round(loudest, 4)
         if peak_limit is not None:
             ceiling = min(ceiling, peak_limit)
-        before, self.levels[side] = self.levels[side], max(-40., min(ceiling, played))
-        # A level that is already the one played is not written again: the desk matches levels at every play.
-        if self.mode is not None and side == self.active and abs(self.levels[side] - before) > .05:
-            self.play(side, self.mode)
+        self.levels[side] = max(-40., min(ceiling, played))
 
     def listen_at(self, listening):
         """Play every side through `listening` (asked dB -> played dB) from now on, or as asked when None."""
@@ -576,6 +614,7 @@ class Engine:
     def hear(self, chain, dry, scene=0, *, stop=None, interrupt=False):
         """What `chain` does to the phrase in `scene`, measured silently. Whatever was playing stops. With
         `interrupt` (the guitar was live), a note played on the dry guitar during a replay ends it (`Played`)."""
+        self.unit.guard()
         channel = self._dry() if interrupt else None
         self.quiet()
         self.shown = None               # the unit is borrowed: A and B must be made ready again, also after a failure
@@ -602,6 +641,7 @@ class Engine:
         stated; the shaped chain is then listened to like any other (built once and cached)."""
         from lab.sound.knobs import apply as with_knobs
 
+        self.unit.guard()
         channel = self._dry() if interrupt else None
         self.quiet()
         self.shown = None
@@ -618,9 +658,15 @@ class Engine:
         self.shown = None
         self.unit.slot = None
         held = self.unit.recall(slot)
-        name = self.unit.name()
+        name = self.unit.recalled_name
         self.visited = slot                 # the app moved the unit here, so it may move it back on close
         return held, name
+
+    def save_slots(self):
+        from lab.qc.slots import CACHE_SLOTS
+
+        self.slots.refresh()
+        return self.slots.tone_lab, {i: self.slots.held(self.slots.tone_lab_slot(i)) for i in range(min(CACHE_SLOTS))}
 
     def save(self, chain, name, knobs=None):
         """Write a sound to the next free slot of the Tone Lab setlist, ready to play with the guitar.
@@ -629,14 +675,22 @@ class Engine:
         built, where every value is stated: a design leaves most values to the unit, and a knob can only move
         a value that is there."""
         self.quiet()
+        here = self._presenting() and self.present_chain == chain
         self.shown = None
         target = self.slots.free_for_saving()
         # Its own routing, from the guitar input to the unit's outputs: a preset spread over several rows whole.
         # Every row's own level and mute are kept as the sound has them.
         playable = chain.with_routes(routed(chain, self.physical_input, MULTI_OUT).routes)
         self.slots.claim(target, name)
-        self.unit.slot = None
-        self.rig.build(playable)            # assembled and cached silent
+        # A stored silent preset already holds every model and its actual defaults.
+        # On a miss build just once, without an intermediate write to the cache.
+        if here and self.slots.scratch(self.unit.slot):
+            self.unit.guard()
+            self.unit.apply(self.bases[self.on_unit])
+        elif self.slots.cached(chain.slot_key()) is not None:
+            self.rig.ready(chain)
+        else:
+            self.rig.build(chain, store=False)
         if knobs:
             from lab.sound.knobs import apply as with_knobs
 
@@ -645,6 +699,9 @@ class Engine:
         # Building took a while: the slot must still be empty (or the app's own) before anything is connected.
         self.slots.refresh()
         self.slots.claim(target, name)
+        self.unit.guard()
+        if self.unit.scene() != 0:
+            self.unit.select_scene(0)
         self.connected = True
         try:
             self.unit.apply(playable)          # connected as it will be played, and stored so

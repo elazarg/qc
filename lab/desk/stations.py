@@ -45,7 +45,7 @@ class Stations:
     def key(self, sound, chain):
         phrase, _, scene = self.ear.playing_as(sound)
         knobs = ",".join(f"{name}={value:g}" for name, value in sorted(sound.knobs.items()))
-        return f"{phrase}|{chain.digest()}|{scene}|{knobs}"
+        return f"{phrase}|{chain.audio_key()}|{scene}|{knobs}"
 
     def known(self, sound):
         """What was heard of `sound` as it leaves each block, in the chain's order: a record as `Heard.to_record`
@@ -65,7 +65,7 @@ class Stations:
         """What listening along the line depends on: a change of it is a reason to look again."""
         side = self.walk
         sound = self.studio.sound(side) if side and not self.studio.state.blind else None
-        return side, sound and sound.id, sound and sound.chain.digest(), sound and tuple(sorted(sound.knobs.items())), \
+        return side, sound and sound.id, sound and sound.chain.audio_key(), sound and tuple(sorted(sound.knobs.items())), \
             self.asked
 
     def next(self):

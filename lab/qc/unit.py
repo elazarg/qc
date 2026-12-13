@@ -85,18 +85,23 @@ class Unit:
         self.clock, self.sleep = clock, sleep
         self.slot = None          # the slot being worked on; writes are refused anywhere else
         self.firmware = getattr(device, "firmware", None)
+        self.recalled_name = None
 
     # ---- reading ----
 
     def position(self):
         return self.device.get_setlist_position()
 
-    def _held(self):
-        """What the unit holds now, or None when it left this read unanswered."""
+    def _preset(self):
+        """Read name and grid in the same reply."""
         try:
             preset = self.device.get_current_preset()
         except QCError:
             return None
+        return preset
+
+    def _held(self):
+        preset = self._preset()
         return None if preset is None else from_preset(preset)
 
     def read(self):
@@ -156,9 +161,29 @@ class Unit:
         self.device.recall(folder_key=slot["folder_key"], position=slot["position"],
                            is_factory=slot.get("is_factory", False))
         self.until(lambda: same_slot(self.position(), slot), "the recalled preset")
-        return self.read()
+        # The slot number can arrive before the new grid. Confirm two consecutive views,
+        # including the name, without a second independent name lookup.
+        def view():
+            preset = self._preset()
+            return (preset.name, from_preset(preset)) if preset is not None else None
+
+        previous = view()
+
+        def settled():
+            nonlocal previous
+            here = view()
+            if here != previous:
+                previous = here
+                return None
+            return here
+
+        self.recalled_name, held = self.until(settled, "the recalled preset contents")
+        if not same_slot(self.position(), slot):
+            raise Moved("The selected preset changed during recall.")
+        return held
 
     def select_scene(self, scene):
+        self.guard()
         self.device.set_scene(scene)
         self.until(lambda: self.scene() == scene, f"scene {'ABCDEFGH'[scene]}")
 
@@ -168,9 +193,12 @@ class Unit:
             raise ValueError("A preset name is up to 24 characters without file path punctuation.")
         self.guard()
         built = self.read()
+        self.guard()
         self.device.write_preset_file(slot["folder_key"], slot["position"], name)
         self.until(lambda: same_slot(self.position(), slot), "the saved preset selected")
         stored = self.recall(slot)
+        if self.recalled_name != name:
+            raise Mismatch("The saved preset came back under a different name.")
         wrong = differences(stored, built)
         if wrong:
             raise Mismatch("The saved preset did not match what was built: " + "; ".join(wrong[:3]))

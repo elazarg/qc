@@ -322,6 +322,8 @@ class Studio:
     def remember(self, **desk):
         """Keep what is on show (and anything the desk adds, such as the open panel) for the next start."""
         record = {key: getattr(self.state, key) for key in KEPT}
+        if self.state.blind and self.blind_swapped:
+            record.update(a=self.state.b, b=self.state.a, side="b" if self.state.side == "a" else "a")
         whole = self.phrase_whole
         if self.phrase:
             record["phrase"] = {"id": self.phrase[0], **({"start": int(whole[1]), "end": int(whole[2])}
@@ -454,7 +456,7 @@ class Studio:
             for side in ("a", "b"):
                 sound = self.sound(side)
                 if sound is not None:
-                    self.later(self.host.call("turn", side, sound.knobs), lambda moves: None)
+                    self.later(self.host.call("turn", self.unit_side(side), sound.knobs), lambda moves: None)
         else:
             self._show()
 
@@ -619,7 +621,7 @@ class Studio:
         # read is over half a day old (it holds the unit about ten seconds). Quiet if it fails.
         listing = self.folder / "directory.json"
         if not listing.exists() or time.time() - listing.stat().st_mtime > 12 * 3600:
-            self.later(self.host.call("lab.qc.library.directory", folder=str(self.folder)),
+            self.later(self.host.call("lab.qc.library.directory", folder=str(self.folder), opening=True),
                        lambda entries: None, lambda error: None)
 
     def _stale_words(self):
@@ -703,7 +705,8 @@ class Studio:
             self.live = False
             self._set(mode=None, status=str(error), status_kind="fault")
 
-        self.later(self.host.call("show", *(chain for chain, _, _ in planned)), shown, failed, doing=key)
+        ordered = planned[::-1] if self.state.blind and self.blind_swapped else planned
+        self.later(self.host.call("show", *(chain for chain, _, _ in ordered)), shown, failed, doing=key)
 
     def _present(self, *, native=False):
         """Put the sound chosen on the unit to play, the quickest way (`Engine.present`): a change written in
@@ -739,12 +742,14 @@ class Studio:
             if self.state.revision != revision or self.state.side != side or self.state.compare:
                 return
             self.prepared_audition = planned
+            self.level_sent[side] = round(level, 3), limit
+            self.unit_scene = scene
             self._set(shown="single")
             if self.state.scene != self.unit_scene:
                 self.unit_scene = self.state.scene
                 self.later(self.host.call("scene", self.state.scene), lambda result: None)
             if self.state.mode:
-                self.play(self.state.mode)
+                self.play(self.state.mode, prepared=initial[3])
 
         def failed(error):
             if self.showing == key:
@@ -758,8 +763,10 @@ class Studio:
             self.live = False
             self._set(mode=None, shown=None, status=str(error), status_kind="fault")
 
-        self.later(self.host.call("present", side, planned[side == "b"][0], revision=changed), shown, failed,
-                   doing=key)
+        _, level, limit = next(self._audition_levels(planned))
+        initial = (level, limit, scene, dict(sound.knobs))
+        self.later(self.host.call("present", side, planned[side == "b"][0], revision=changed, initial=initial),
+                   shown, failed, doing=key)
 
     def _parent(self, sound_id):
         """The sound a sound was made from, or None."""
@@ -775,8 +782,7 @@ class Studio:
         if on == self.state.compare:
             return
         self._used("compare", "on" if on else "off")
-        self._set(compare=on, setlist=False if on else self.state.setlist,
-                  blind=False if not on else self.state.blind)
+        self._set(compare=on, setlist=False if on else self.state.setlist, **self._end_blind())
         self._show()
 
     def setlist(self, on=None):
@@ -787,11 +793,11 @@ class Studio:
             return
         self._used("setlist", "on" if on else "off")
         was_comparing = self.state.compare
-        self._set(setlist=on, compare=False, blind=False)
+        self._set(setlist=on, compare=False, **self._end_blind())
         if was_comparing:
             self._show()
 
-    def play(self, mode, side=None, by_itself=False):
+    def play(self, mode, side=None, by_itself=False, prepared=None):
         """Play the guitar ("guitar") or the phrase ("phrase") through the sound on a side. `by_itself` when the
         guitar comes back without the player asking (`guitar_back`)."""
         side = side or self.state.side
@@ -844,9 +850,12 @@ class Studio:
         self.plays += 1
         ticket = self.plays
 
+        played_id = sound.id
+
         def playing(result):
             sound = self.sound(side)
-            if sound is None:
+            if (ticket != self.plays or self.state.mode != mode or side != self.state.side
+                    or sound is None or sound.id != played_id):
                 return
             if not sound.played:
                 sound.played = True
@@ -856,8 +865,8 @@ class Studio:
                 self.watched_at = 0.        # asked at once how long the strings have been quiet
             if mode in PHRASE_MODES and (self.loop_since is None or self.loop_since[0] != self.phrase_key()):
                 self.loop_since = (self.phrase_key(), time.monotonic())     # the loop starts again with a new phrase
-            if sound.knobs:
-                self.later(self.host.call("turn", side, sound.knobs), lambda moves: None)
+            if sound.knobs != prepared and (sound.knobs or prepared):
+                self.later(self.host.call("turn", self.unit_side(side), sound.knobs), lambda moves: None)
             # The tile and the buttons show what plays; the line says only what they cannot.
             gap = "" if self.state.blind else self._level_gap(side, sound)
             if gap:
@@ -877,9 +886,10 @@ class Studio:
 
         # The dry guitar is watched while it plays, for when the strings are quiet: not beside gesture listening,
         # which reads the dry input itself.
-        self.later(self.host.call("play", side, mode, phrase, strings=self.audio_held_by is None), playing, failed)
+        self.later(self.host.call("play", self.unit_side(side), mode, phrase, strings=self.audio_held_by is None,
+                                  prepared=prepared is not None), playing, failed)
 
-    def _match_levels(self):
+    def _audition_levels(self, planned):
         """Play A and B equally loud, when both have been measured: the louder is turned down to the quieter.
 
         Matched by integrated loudness (ITU-R BS.1770, LUFS), which follows perceived loudness across sounds of
@@ -887,7 +897,8 @@ class Studio:
         the two was measured before loudness was recorded. A level the unit already has is not sent again."""
         from lab.qc.engine import PREVIEW_DB
 
-        sounds = {side: self.sound(side) for side in ("a", "b")}
+        sides = ("a", "b") if self.state.compare else (self.state.side,)
+        sounds = {side: self.sound(side) for side in sides}
         heard = {side: self.ear.level_evidence(sound) for side, sound in sounds.items() if sound}
         heard = {side: record for side, record in heard.items()
                  if record and record.get("level_db") is not None and record["level_db"] > -90}
@@ -911,19 +922,25 @@ class Studio:
                            min((levels[side] + limit for side, limit in limits.items()), default=float("inf")))
             wanted = {side: baseline - level for side, level in levels.items()}
         for side, level in wanted.items():
-            boost = self.prepared_boost(side)
+            boost = self.prepared_boost(side, planned)
             level -= boost
             limit = limits.get(side)
             if limit is not None:
                 limit -= boost
+            yield side, level, limit
+
+    def _match_levels(self):
+        for side, level, limit in self._audition_levels(self.prepared_audition):
             request = round(level, 3), limit
+            side = self.unit_side(side)
             if self.level_sent.get(side) != request:
                 self.level_sent[side] = request
                 self.later(self.host.call("level", side, level, peak_limit=request[1]), lambda result: None)
 
-    def prepared_boost(self, side):
-        if self.prepared_audition is not None:
-            _, extra, scene = self.prepared_audition[side == "b"]
+    def prepared_boost(self, side, planned=None):
+        planned = planned or self.prepared_audition
+        if planned is not None:
+            _, extra, scene = planned[side == "b"]
             if scene is None or scene == self.state.scene:
                 return extra
         return 0.
@@ -1066,7 +1083,7 @@ class Studio:
         self.store.save(sound)
         self.hearing_base.discard(side)
         if self.state.shown:
-            self.later(self.host.call("turn", side, sound.knobs), lambda moves: None)
+            self.later(self.host.call("turn", self.unit_side(side), sound.knobs), lambda moves: None)
         turned = {key for key in set(before) | set(sound.knobs) if before.get(key, 0) != sound.knobs.get(key, 0)}
         if turned:
             self.ear.check_later(sound.id, turned)
@@ -1084,7 +1101,7 @@ class Studio:
             return
         without = side not in self.hearing_base
         self.hearing_base ^= {side}
-        self.later(self.host.call("turn", side, {} if without else sound.knobs), lambda moves: None)
+        self.later(self.host.call("turn", self.unit_side(side), {} if without else sound.knobs), lambda moves: None)
         self._set(status=f"{sound.name}: " + ("the base, without the Shape knobs" if without else "shaped"))
 
     # ---- knobs that check themselves ----
@@ -1413,6 +1430,20 @@ class Studio:
                      parent=sound.id, knobs=dict(sound.knobs), explanation=sound.explanation, heard=sound.heard)
         self.put(side, copy)
 
+    def unit_side(self, side):
+        """A blind shuffle changes the labels on the desk. The prepared pair stays in its original order."""
+        if self.state.blind and self.blind_swapped and side:
+            return "b" if side == "a" else "a"
+        return side
+
+    def _swap_prepared(self):
+        if self.prepared_audition:
+            self.prepared_audition = self.prepared_audition[::-1]
+        if self.refused_audition:
+            self.refused_audition = self.refused_audition[::-1]
+        if self.sounding:
+            self.sounding = ("b" if self.sounding[0] == "a" else "a", self.sounding[1])
+
     def blind(self):
         """Hide the names, and swap A and B or not, at random. Calling it again shows what was where."""
         import random
@@ -1424,24 +1455,33 @@ class Studio:
             self.say("Blind comparison needs a sound on both A and B.")
             return
         self.blind_swapped = random.random() < .5
+        pair = {"a": self.state.b, "b": self.state.a} if self.blind_swapped else {}
+        prepared = self.state.compare and self.state.shown and self.showing is None
         if self.blind_swapped:
-            self._set(a=self.state.b, b=self.state.a, revision=self.state.revision + 1)
+            self._swap_prepared()
+        self._set(blind=True, compare=True, setlist=False, status="", revision=self.state.revision + 1, **pair)
+        if not prepared:
             self._show()
-        self._set(blind=True, status="")    # the names are "?" and the eye is struck through
+        elif self.state.mode:
+            self.play(self.state.mode)
+
+    def _end_blind(self):
+        if self.state.blind and self.blind_swapped:
+            self._swap_prepared()
+            self.blind_swapped = False
+            return {"a": self.state.b, "b": self.state.a, "side": "b" if self.state.side == "a" else "a",
+                    "revision": self.state.revision + 1, "blind": False}
+        return {"blind": False}
 
     def reveal(self, said=""):
         """End a blind comparison: say which was which, and put A and B back on their own sides if they were
         swapped for it, so that what was being worked on is on B again and the round's chips light it."""
         a, b = self.sound("a"), self.sound("b")
         which = f"A was {a.name}, B was {b.name}" if a and b else ""
-        if self.blind_swapped:
-            self.blind_swapped = False
-            self._set(a=self.state.b, b=self.state.a, side="b" if self.state.side == "a" else "a",
-                      revision=self.state.revision + 1, blind=False,
-                      status=f"{said}{which}; they are back on their own sides.")
+        ending = "; they are back on their own sides." if self.blind_swapped else "."
+        self._set(status=f"{said}{which}{ending}", **self._end_blind())
+        if self.showing is not None:
             self._show()
-        else:
-            self._set(blind=False, status=f"{said}{which}.")
 
     # ---- presets on the unit ----
 
@@ -1467,17 +1507,17 @@ class Studio:
 
         self.later(self.host.call("read", slot), read, doing="read")
 
-    def save(self, name=None, sound_id=None, knob_values=None, then=None, missed=None):
+    def save(self, name=None, sound_id=None, knob_values=None, then=None, missed=None, batch_sound=None):
         """Save a sound to the unit. `sound_id` and `knob_values` are the sound and knobs the name was confirmed
-        for; by default the sound on the selected side as it is now. `then()` follows the save and `missed(error)` a
+        for; by default the sound on the selected side as it is now. `then(slot)` follows the save and `missed(error)` a
         save that failed (a set saved song by song)."""
-        sound = self.store.sound(sound_id) if sound_id else self.sound(self.state.side)
+        sound = batch_sound or (self.store.sound(sound_id) if sound_id else self.sound(self.state.side))
         if sound is None:
             self.say("Nothing is on the selected side to save.")
             return
         knob_values = dict(sound.knobs if knob_values is None else knob_values)
         name = (name or sound.name)[:24]
-        chain, level_note = self._saved_level(sound, knob_values)
+        chain, level_note = (sound.chain, "") if batch_sound else self._saved_level(sound, knob_values)
         self.stop()
         self.begin("save", f"Saving {name} to the Tone Lab setlist…")
 
@@ -1490,7 +1530,7 @@ class Studio:
             self.marks.learn()
             self._set(shown=None, status=f"Saved · Tone Lab {slot['position'] + 1} · {name}{level_note}")
             if then is not None:
-                then()
+                then(slot)
             if "save" not in self.doing:        # the last of a set, or a save of its own: the sound back on show
                 self._show()
 
@@ -1624,7 +1664,7 @@ class Studio:
             if getattr(error, "kind", "") != "Stopped":
                 self.fault(f"Recording: {error}")
 
-        self.later(self.host.call("record", seconds, side, dict(heard_through.knobs) if heard_through else None,
+        self.later(self.host.call("record", seconds, self.unit_side(side), dict(heard_through.knobs) if heard_through else None,
                                   progress=lambda value: self.progress.append((opened, value))), recorded, failed,
                    doing="record")
 

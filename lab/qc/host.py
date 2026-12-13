@@ -93,9 +93,25 @@ def _serve(commands, replies, stop, stopped_before, simulated, folder, physical_
                                    traceback.format_exc())))
         return
     replies.put((None, True, "ready"))
+    following = None
+    reported = frozenset()
     try:
         while True:
-            ticket, name, args, options = commands.get()
+            ticket, name, args, options = following or commands.get()
+            following = None
+            # Only adjacent choices can replace one another. A save or take between them
+            # must see the sound selected when it was requested.
+            while name == "present":
+                try:
+                    # Allow a burst of desk choices to arrive in the same display tick.
+                    following = commands.get(timeout=.035) if "initial" in options else commands.get_nowait()
+                except Empty:
+                    break
+                if following[1] != "present":
+                    break
+                replies.put((ticket, False, ("Stopped", "A newer sound was chosen.", "")))
+                ticket, name, args, options = following
+                following = None
             if name == "quit":
                 break
             # A stop covers the commands sent before it. Clear the flag first, then look: a stop that comes in
@@ -122,13 +138,17 @@ def _serve(commands, replies, stop, stopped_before, simulated, folder, physical_
                     result = getattr(import_module(module), function)(engine, *args, **{**options, "stop": stop})
                 else:
                     result = getattr(engine, name)(*args, **options)
-                replies.put((ticket, True, result))
+                reply = (ticket, True, result)
             except Exception as error:  # noqa: BLE001
                 # A replay the audio driver ended because of a stop is a stop like one between two writes; one the
                 # guitar's first note ended is "Played".
                 kind = ("Played" if isinstance(error, Played) else "Stopped" if isinstance(error, Cancelled)
                         else type(error).__name__)
-                replies.put((ticket, False, (kind, str(error) or kind, traceback.format_exc())))
+                reply = (ticket, False, (kind, str(error) or kind, traceback.format_exc()))
+            if reported != engine.slots.cache_keys:
+                reported = engine.slots.cache_keys
+                replies.put((ticket, "cache", reported))
+            replies.put(reply)
     finally:
         try:
             engine.close()
@@ -147,6 +167,7 @@ class _Number:
 class Host:
     def __init__(self, folder, *, simulated=False, local=False, physical_input=1):
         self.futures, self.ticket, self.lock = {}, 0, threading.Lock()
+        self.cache_keys = frozenset()
         self.progress = {}                  # ticket -> what to call with a command's progress
         self.failed = None                  # why the worker could not start or stopped, once it has
         self.simulated = simulated          # a simulated unit: nothing here opens real hardware
@@ -190,6 +211,9 @@ class Host:
                 kind, message, trace = value
                 self._fail_all(f"The Quad Cortex could not be opened: {message}", kind, trace)
                 return
+            if ok == "cache":
+                self.cache_keys = value
+                continue
             if ok == "progress":
                 listener = self.progress.get(ticket)
                 if listener is not None:

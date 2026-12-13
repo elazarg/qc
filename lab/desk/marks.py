@@ -45,6 +45,8 @@ class Marks:
 
         side = "a" if studio.state.a == sound.id else "b" if studio.state.b == sound.id else None
         other = studio.sound("b" if side == "a" else "a") if side else None
+        if not (studio.state.compare or studio.state.blind):
+            return
         if other is None or other.id == sound.id or word not in ("keeper", "not this"):
             return
         kept, over = (sound, other) if word == "keeper" else (other, sound)

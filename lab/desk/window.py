@@ -704,7 +704,7 @@ class Desk:
             # The chain's blocks, and the aim against what was heard: not while names are hidden, since they
             # would tell which is which.
             self.draw_blocks(side, None if hidden else sound, None if hidden else sounds["b" if side == "a" else "a"])
-            heard = None if hidden or sound is None or studio.unheard(sound) else sound.heard
+            heard = None if hidden or sound is None else studio.evidence(sound)
             self.scales[side].show(None if hidden else self.aim_of(sound), heard, SIDE[side])
         self.paint_line(state)
         # A control that cannot act now is dimmed, and says why while the pointer rests on it; pressing it says
@@ -958,6 +958,9 @@ class Desk:
 
     def draw_scenes(self):
         scenes = self.studio.scenes()
+        if self.studio.state.blind:
+            count = max(len(self.studio.scenes(side)) for side in ("a", "b"))
+            scenes = [(index, "") for index in range(count)]
         key = (tuple(scenes), self.studio.state.scene, self.studio.state.side)
         if key == self.scene_key:
             return
@@ -990,7 +993,7 @@ class Desk:
         # The chips are made again only when what they show has changed: a chip that is replaced between the
         # press and the release of a click loses the click.
         key = found and (found["id"], found.get("next"), found.get("previous"), studio.state.b, studio.ear.hearing,
-                         tuple((summary(sound.heard), bool(studio.unheard(sound))) for sound in
+                         tuple((summary(studio.evidence(sound)), bool(studio.unheard(sound))) for sound in
                                (studio.store.sound(item["sound"]) for item in found["candidates"])))
         if key == self.strip_key:
             return
@@ -1008,7 +1011,7 @@ class Desk:
             sound = studio.store.sound(candidate["sound"])
             chosen = candidate["sound"] == studio.state.b
             pip = ("!" if studio.unheard(sound) else "◐" if studio.ear.hearing == sound.id
-                   else "●" if summary(sound.heard) else "○")
+                   else "●" if summary(studio.evidence(sound)) else "○")
             chip = tk.Label(self.chips, text=f"{pip} {place + 1}  {sound.name}", padx=10, pady=5, cursor="hand2",
                             font=(FONT, 9, "bold" if chosen else "normal"),
                             bg=mix(SIDE["b"], DARK, .3) if chosen else TILE, fg=INK if chosen else SOFT)
@@ -1017,7 +1020,7 @@ class Desk:
             self.drags.source(chip, lambda event, sound=sound: ("design", sound.id), self.dragged_name)
             # What the designer did, and the aim against what was heard, on hover: the tile's scales show it too.
             named(chip, lambda sound=sound, candidate=candidate: "\n".join(filter(None, (
-                candidate["differs"], aim_against(found["aim"], None if studio.unheard(sound) else sound.heard,
+                candidate["differs"], aim_against(found["aim"], studio.evidence(sound),
                                                   studio.unheard(sound))))))
             song = found["aim"].get("song")
             if chosen and song:                 # the song and its part are names: said in the open
@@ -1539,10 +1542,10 @@ class Desk:
         """What a measured contrast holds for: the two sounds as they are set, and the phrase."""
         sounds = [self.studio.sound(side) for side in ("a", "b")]
         return tuple((sound.id, json.dumps(sound.knobs, sort_keys=True)) if sound else None
-                     for sound in sounds) + (self.studio.phrase_key(),)
+                     for sound in sounds) + (self.studio.phrase_key(), self.studio.state.scene)
 
     def measure_difference(self):
-        from lab.tools.common import heard_chain, send
+        from lab.tools.common import send
 
         studio = self.studio
         a, b = studio.sound("a"), studio.sound("b")
@@ -1552,10 +1555,13 @@ class Desk:
         key = self.contrast_key()
 
         def measured(found):
+            if key != self.contrast_key():
+                return
             self.contrast = {**found, "key": key}
             self.refill("Difference")
 
-        if not send(studio, "lab.tools.field.contrast", heard_chain(a), heard_chain(b), studio.phrase[1],
+        if not send(studio, "lab.tools.field.contrast", a.chain, b.chain, studio.phrase[1],
+                    studio.state.scene, (a.knobs, b.knobs),
                     done=measured, failed=lambda error: studio.say(str(error)), renders=True,
                     working="Playing the phrase silently through A and B…"):
             studio.say(studio.held_words())

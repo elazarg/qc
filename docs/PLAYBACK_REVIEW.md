@@ -1,6 +1,6 @@
 # Tone Lab review, 13 December 2026
 
-Reviewed commit `0a6507e`. This is a review of playing, comparing, shaping and preparing a set. The findings below describe the code at that commit. The proposed changes have not been applied.
+Reviewed commit `0a6507e`. This is a review of playing, comparing, shaping and preparing a set. The findings below describe the code at that commit. The follow-up records the changes and what remains open.
 
 **First protect the player's selection and the first note of a new sound.** Then make the desk, the measurements and the saved preset agree on exactly which sound is playing. That also addresses wasted builds, misleading comparisons and much of the work behind a slow setlist.
 
@@ -13,6 +13,34 @@ Reviewed commit `0a6507e`. This is a review of playing, comparing, shaping and p
 | 5 | The desk responds to the latest choice | Three rapid choices built all three. A full redraw of 24 songs took 220 ms. Two row actions disappeared with Shape open. |
 
 These are simulator and hidden-window results. They establish command order, data errors and layout behaviour. They cannot establish how long a level change is audible, how the hardware responds to a recall, or how a real amp sounds.
+
+## Follow-up on the review
+
+The findings below record the initial state at `0a6507e`. The following results come from rerunning the same scenarios after the changes, with simulated devices, generated phrases and hidden Tk windows.
+
+| Scenario | Observed after the changes |
+|---|---|
+| Player chooses another preset or plays a note | A pending build stops. A selection made during a build survives cleanup. A note during the build brings back the playing sound. Dirty presets in cache positions require evidence of ownership. |
+| First connected level | The new sound starts at 0 dB once, after a +6 dB audition. Scene faders and mutes survive playback. |
+| Two versions 6 dB apart | The second needs its own reading. Measured loudness and peak both rise by 6.00 dB. Play sends only B's level and records no comparison against A. |
+| Difference on Solo | The reported 3.14 dB change in loudness spread agrees with an independent render of Solo. |
+| Blind comparison | Both random orders use the prepared pair. Both issued `play` and `watch` in the live-guitar test. Leaving through Play or Set restores the original sides with the chosen sound selected. |
+| Stereo distortion | Moving the driven channel from −0.18 to +0.17 dB relative to the clean channel changed the combined result from −16.99 to −16.81 dB. A missing fundamental suppresses tone inference while retaining the phrase readings. |
+| Set levels | A reorder invalidates the in-flight plan. The first part sets loudness and each scene contributes its peak. Copies that changed are rendered again before assigning any song. A new phrase invalidates the match. |
+| Prepare and save | Songs can be prepared without a phrase. A retry checks the confirmed prefix against the directory and continues at the next song. A matching, already presented two-block sound took two directory reads, no block additions, one save and one verification recall. |
+| Three rapid choices | One build for the last pending choice. An intervening save keeps its place in the queue. An operation already underway can finish. |
+| Redraw one of 48 songs | Median 17.6 ms, down from 390.3 ms for the previous full redraw. Unchanged paint took 9.8 ms. Both paths made 19 store reads, the same as an empty set. The 24-song case took 17.5 ms for one changed row. |
+
+The desk keeps the row actions in view and stacks the buttons when narrow. The gallery now includes the set with Shape open. A correction to an isolated Shape move gets one follow-up measurement. The desk skips automatic correction for ambiguous simultaneous changes and indirect measures.
+
+The follow-up run covered 1,242 tests in 174 seconds. Two opt-in hardware contract checks were skipped. All remaining tests passed, including the previously expected failure for preset contents arriving one read after the position. The gallery generated 90 images of 45 screens at the two supported sizes.
+
+### Limits and follow-up work
+
+- Hardware latency, firmware behaviour, the sound of real models and live interruption timing still need measurement. [Direct USB transfer](QC_WIRE_SPEC.md#can-a-whole-preset-travel-over-usb) has an offline encoder and decoder. The desk uses the established save path.
+- A receipt confirms the last verified write. Retry checks the destination and name. External changes that keep the same slot and name could still go undetected.
+- The desk retains the current listen and its Shape check. A longer history by scene and calibration, a direct sustain test, and validating proposed changes on held-out takes are still open. [What should change when I play?](TRANSFORMATIONS.md) describes the research direction.
+- Follow-up rounds keep the whole-song request, scene, knobs and applicable evidence. A single sound for an entire song remains valid. Proving whether proposed song parts sound distinct needs measurements.
 
 ## 1. Keep the player in control
 

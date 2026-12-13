@@ -94,10 +94,19 @@ class OnTheUnitTest(unittest.TestCase):
             root.destroy()
 
     def test_the_contrast_of_a_and_b_is_measured_silently(self):
+        from dataclasses import replace
+        from support import PLEXI, V30
+
+        verse = replace(chain(PLEXI, V30), labels=("Verse", "Solo"))
+        switched = verse.with_block(0, 0, replace(verse.block(0, 0), bypass=(False, True) + (False,) * 6))
         with TemporaryDirectory() as folder:
             unit = host(folder)
             try:
                 found = unit.call("lab.tools.field.contrast", chain(gain_db=0.), chain(DELAY), phrase()).result(60)
+                first, solo = [unit.call("lab.tools.field.contrast", verse, switched, phrase(), scene).result(60)
+                               for scene in (0, 1)]
+                self.assertTrue(all(abs(value) < .01 for _, value, _ in first["perceptual_delta"]))
+                self.assertGreater(dict((key, v) for key, v, _ in solo["perceptual_delta"])["Loudness spread"], 1.)
             finally:
                 unit.close()
         deltas = {name: value for name, value, _ in found["perceptual_delta"]}

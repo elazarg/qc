@@ -26,6 +26,7 @@ import json
 from pathlib import Path
 
 from lab.qc.unit import Moved, same_slot
+from lab.sound.sounds import write_whole
 
 MY_PRESETS = "/media/p4/Presets/My Presets"
 TONE_LAB_NAME = "Tone Lab"
@@ -59,6 +60,7 @@ class Slots:
         self.unit = unit
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
+        self.cache_keys = frozenset()
         self.index_file = self.folder / "cache.json"
         self.marker = self.folder / "borrowed.json"
         self.directory = None
@@ -76,6 +78,9 @@ class Slots:
             raise RuntimeError(f'Create a setlist named "{TONE_LAB_NAME}" on the Quad Cortex. The app keeps its '
                                "sounds there.")
         self.tone_lab = found[0]["key"]
+        files = {row["index"]: row.get("name") for row in found[0].get("files", [])}
+        self.cache_keys = frozenset(key for key, entry in self.index().items()
+                                    if files.get(entry["position"]) == cache_name(key))
         return self.directory
 
     def held(self, slot):
@@ -97,10 +102,16 @@ class Slots:
         if any(same_slot(slot, other) for other in OLD_APP):
             raise NotOurs("That slot belongs to the old Tone Lab.")
         held = self.held(slot)
-        mine = held == name or (held.startswith(CACHE_PREFIX) and name.startswith(CACHE_PREFIX)
-                                and slot.get("position") in CACHE_SLOTS)
+        mine = (same_slot(slot, BUILD) and held == name == BUILD_NAME) or (
+            name.startswith(CACHE_PREFIX) and self.cache_owner(slot, held))
         if held and not mine:
             raise NotOurs(f"The slot holds {held!r}. Tone Lab left it untouched.")
+
+    def cache_owner(self, slot, held):
+        """Both the saved name and the index must identify this as a working copy."""
+        return (slot and slot["folder_key"] == self.tone_lab and slot["position"] in CACHE_SLOTS
+                and any(entry["position"] == slot["position"] and held == cache_name(key)
+                        for key, entry in self.index().items()))
 
     def tone_lab_slot(self, position):
         if self.tone_lab is None:
@@ -120,17 +131,25 @@ class Slots:
 
     def index(self):
         try:
-            return json.loads(self.index_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            index = json.loads(self.index_file.read_text(encoding="utf-8"))
+            if not isinstance(index, dict) or not all(
+                    isinstance(entry, dict) and entry.get("position") in CACHE_SLOTS
+                    and isinstance(entry.get("used"), str) for entry in index.values()):
+                raise ValueError("Invalid cache index")
+            return index
+        except FileNotFoundError:
             return {}
+        except (OSError, ValueError) as error:
+            raise RuntimeError("Could not read cache.json. The original file has been left alone.") from error
 
     def _write_index(self, index):
-        self.index_file.write_text(json.dumps(index, indent=1), encoding="utf-8")
+        write_whole(self.index_file, json.dumps(index, indent=1))
+        self.cache_keys = self.cache_keys.intersection(index)
 
     def cached(self, digest):
         """The slot holding a chain with this digest, or None."""
         entry = self.index().get(digest)
-        return self.tone_lab_slot(entry["position"]) if entry else None
+        return self.tone_lab_slot(entry["position"]) if entry and digest in self.cache_keys else None
 
     def place_for(self, digest):
         """A cache slot for a new chain: an empty one, or the one used longest ago."""
@@ -138,10 +157,11 @@ class Slots:
         taken = {entry["position"]: key for key, entry in index.items()}
         for position in CACHE_SLOTS:
             held = self.held(self.tone_lab_slot(position))
-            # Empty, or holding a chain the app cached and has since lost track of.
-            if position not in taken and (not held or held.startswith(CACHE_PREFIX)):
+            if not held:
                 return self.tone_lab_slot(position)
-        oldest = min(index, key=lambda key: index[key]["used"], default=None)
+        available = [key for pos, key in taken.items() if pos in CACHE_SLOTS
+                     and self.held(self.tone_lab_slot(pos)) == cache_name(key)]
+        oldest = min(available, key=lambda key: index[key]["used"], default=None)
         if oldest is None:
             raise RuntimeError("No cache slot is free: the Tone Lab setlist's last slots hold other presets.")
         return self.tone_lab_slot(index[oldest]["position"])
@@ -150,6 +170,7 @@ class Slots:
         index = {key: entry for key, entry in self.index().items() if entry["position"] != slot["position"]}
         index[digest] = {"position": slot["position"], "used": datetime.now(timezone.utc).isoformat()}
         self._write_index(index)
+        self.cache_keys = self.cache_keys.union((digest,))
 
     def touch(self, digest):
         index = self.index()
@@ -167,7 +188,7 @@ class Slots:
     def note_borrowed(self):
         position, scene = self.unit.position(), self.unit.scene()
         record = {"position": position, "scene": scene, "name": self.unit.name()}
-        self.marker.write_text(json.dumps(record), encoding="utf-8")
+        write_whole(self.marker, json.dumps(record))
         return record
 
     def may_leave(self):
@@ -197,8 +218,9 @@ class Slots:
                 return self.held(BUILD) in ("", BUILD_NAME)
             except RuntimeError:
                 return False
-        return bool(self.tone_lab and slot and slot.get("folder_key") == self.tone_lab
-                    and slot.get("position") in CACHE_SLOTS)
+        if slot and slot.get("folder_key") == self.tone_lab and slot.get("position") in CACHE_SLOTS:
+            return self.cache_owner(slot, self.unit.name() if fresh else self.held(slot))
+        return False
 
     def give_back(self, record, also=None):
         """Select the player's preset and scene again, if the unit is still where the app left it: a working
@@ -219,8 +241,10 @@ class Slots:
         """After a crash: give back the preset that was borrowed, if a record of it was left."""
         try:
             record = json.loads(self.marker.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return None
+        except (OSError, ValueError) as error:
+            raise RuntimeError("Could not read borrowed.json. The original file has been left alone.") from error
         if self.tone_lab is None:
             try:
                 self.refresh()

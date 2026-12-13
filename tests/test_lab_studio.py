@@ -242,7 +242,9 @@ class StudioTest(StudioCase):
         status = self.studio.state.status
         self.assertIn("Brightness did little here (spectral centre", status)
         self.assertIn("turned further to +0.48", status)
-        self.assertIsNone(self.studio.shaping)           # the correction is not checked again: no loop
+        self.assertEqual(shaped["verified"]["knobs"], sound.knobs)
+        self.assertEqual(shaped["verified"]["check"]["brightness"]["verdict"], "too small")
+        self.assertIsNone(self.studio.shaping)           # verification never turns a knob again
         self.assertEqual(self.studio.state.shown, "single")  # A and B are back on the unit
 
     def test_a_knob_that_did_its_job_is_left_alone_and_nothing_is_heard_while_playing(self):
@@ -343,6 +345,7 @@ class StudioTest(StudioCase):
 
 
     def test_a_keeper_given_while_comparing_is_a_choice_over_the_other_side(self):
+        self.studio.compare(True)
         self.script.answers.append(self.three("One", "Two", "Three"))
         self.studio.ask("make a classic rock crunch")
         settle(self.studio, 20)

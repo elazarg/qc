@@ -245,6 +245,12 @@ class Chain:
         """How many scenes make a difference: the named ones, or up to the last scene where a value or a
         block's switching differs from scene A. 0 for one sound."""
         last = 0
+        for row in self.rows:
+            for _, values in row.output + row.splitter + row.mixer:
+                if isinstance(values, tuple):
+                    for scene, value in enumerate(values):
+                        if not same(value, values[0]):
+                            last = max(last, scene)
         for _, _, block in self.blocks:
             states = [value for _, value in block.params if isinstance(value, tuple)]
             if isinstance(block.bypass, tuple):
@@ -290,6 +296,15 @@ class Chain:
 
         text = json.dumps(rounded(self.sound()), sort_keys=True)
         return sha256(text.encode("utf-8")).hexdigest()[:16]
+
+    def audio_key(self):
+        """Exact signal path, including routes, faders and mutes. Names cannot change a measurement."""
+        record = self.to_record()
+        return sha256(json.dumps(record["rows"], sort_keys=True).encode()).hexdigest()[:24]
+
+    def slot_key(self):
+        """The preset prepared for recall also carries the scene names."""
+        return sha256(json.dumps(self.to_record(), sort_keys=True).encode()).hexdigest()[:24]
 
     def to_record(self):
         return {"labels": list(self.labels), "rows": [

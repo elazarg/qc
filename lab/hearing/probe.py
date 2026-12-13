@@ -208,18 +208,17 @@ class Probe:
         return {key: rounded(value) for key, value in asdict(self).items()}
 
 
-def _mono(returned):
-    """The louder channel of the return. Averaging the channels would cancel a sound whose sides are in opposite
-    phase (a wide stereo effect) and measure it as clean."""
-    returned = np.asarray(returned, dtype=np.float64)
-    sides = returned.reshape(len(returned), -1)
-    return sides[:, int(np.argmax(np.mean(np.square(sides), axis=0)))]
+class MissingTone(ValueError):
+    """The return cannot support a ratio to the expected fundamental."""
 
 
 def _spectrum(part):
-    window = signal.windows.hann(len(part))
-    spectrum = np.abs(np.fft.rfft(part * window)) ** 2
-    return np.fft.rfftfreq(len(part), 1 / RATE), spectrum
+    # Sum powers after transforming each channel. Opposite phases cannot cancel,
+    # and moving the balance through centre cannot flip which channel we measure.
+    sides = part.reshape(len(part), -1)
+    window = signal.windows.hann(len(part))[:, None]
+    spectrum = np.abs(np.fft.rfft(sides * window, axis=0)) ** 2
+    return np.fft.rfftfreq(len(part), 1 / RATE), spectrum.sum(axis=1)
 
 
 def _power(freq, spectrum, at):
@@ -368,29 +367,36 @@ def _wobble(mono, begin, start_s):
 
 def analyse(returned):
     """What a chain's return of `test_signal` shows. `returned` is lined up with what was sent."""
-    mono = _mono(returned)
+    sides = np.asarray(returned, dtype=np.float64).reshape(len(returned), -1)
     places = layout()
     width = round(WINDOW_S * RATE)
 
     def part(name, start_s=SETTLE_S):
         start = places[name] + round(start_s * RATE)
-        return mono[start:start + width]
+        return sides[start:start + width]
 
     loud_powers, loud_floor = _harmonics(part("tone"))
-    soft_powers, _ = _harmonics(part("soft"))
+    soft_powers, soft_floor = _harmonics(part("soft"))
+
+    def audible(powers, floor):
+        # Require 10 dB over the local noise and at least 0.1% of the resolved harmonic power.
+        return powers[0] > max(1e-12, 10 * floor, .001 * sum(powers))
+
+    if not audible(loud_powers, loud_floor):
+        raise MissingTone("The 196 Hz test tone was missing or too weak to measure its harmonics.")
     loud_f, loud_even, loud_odd = loud_powers[0], sum(loud_powers[1::2]), sum(loud_powers[2::2])
     soft_f = soft_powers[0]
-    gated = soft_f < loud_f * 10 ** (-(SOFTER_DB + 30) / 10)
+    gated = not audible(soft_powers, soft_floor) or soft_f < loud_f * 10 ** (-(SOFTER_DB + 30) / 10)
     distortion = power_db((loud_even + loud_odd) / max(loud_f, 1e-20))
     soft = power_db(sum(soft_powers[1:]) / max(soft_f, 1e-20)) if not gated else FLOOR_DB
     even_odd = None
     if loud_even + loud_odd > loud_f * 10 ** (FLOOR_DB / 10):
         even_odd = round(min(40., max(-40., power_db(max(loud_even, 1e-30) / max(loud_odd, 1e-30), 1e-4))), 2)
 
-    high_powers, _ = _harmonics(part("high"), F_HIGH)
-    high = round(power_db(sum(high_powers[1:]) / high_powers[0]), 2) if high_powers[0] > 1e-12 else None
+    high_powers, high_floor = _harmonics(part("high"), F_HIGH)
+    high = round(power_db(sum(high_powers[1:]) / high_powers[0]), 2) if audible(high_powers, high_floor) else None
 
-    click = _click(mono, places)
+    click = _click(np.sqrt(np.mean(sides[:places["soft"]] ** 2, axis=1)), places)
 
     # Two notes together, once every repeat of their start has arrived.
     intermod = None
@@ -401,11 +407,15 @@ def analyse(returned):
         notes = _power(freq, spectrum, F1) + _power(freq, spectrum, F2)
         products = sum(max(_power(freq, spectrum, at) - floor, 0.)
                        for at in (F2 - F1, 2 * F1 - F2, 2 * F2 - F1, F1 + F2))
-        intermod = round(power_db(products / max(notes, 1e-20)), 2)
+        if notes > max(1e-12, 20 * floor, .001 * products):
+            intermod = round(power_db(products / notes), 2)
 
     level_wobble = pitch_wobble = wobble_s = None
     steady = _steady_from(click, WOBBLE_FROM_S, WOBBLE_LEAST_S, LOUD_S)
     if steady is not None:
+        # Pitch needs a continuous waveform. Follow the side with the strongest actual tone.
+        channel = int(np.argmax([_harmonics(side)[0][0] for side in part("tone").T]))
+        mono = sides[:, channel]
         level_wobble, pitch_wobble, wobble_s = _wobble(mono, places["tone"], steady)
 
     return Probe(distortion_db=round(distortion, 2), distortion_soft_db=round(soft, 2), gated=bool(gated),

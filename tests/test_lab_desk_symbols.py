@@ -113,12 +113,17 @@ class ScalesTest(DeskCase):
         self.assertEqual(drawn.drawn[0]["distortion"], "saturated")      # the round's aim
         self.assertEqual(len(drawn.find_withtag("all")) and [drawn.type(item) for item in drawn.find_all()].count("oval"), 3)
         sound = self.studio.sound("b")
-        sound.heard = {"distortion": "crunch", "brightness": "bright", "tail": "dry"}
+        sound.heard = {"distortion": "crunch", "brightness": "bright", "tail": "dry",
+                       "digest": sound.chain.audio_key(), "phrase": self.studio.phrase_key()}
         self.studio.store.save(sound)
         with mock.patch.object(self.studio, "unheard", return_value=None):
             self.studio.say("")
         self.assertEqual([drawn.type(item) for item in drawn.find_all()].count("oval"), 6)
         self.assertIn("distortion: aim saturated, heard as crunch", drawn.words)
+        sound.heard["phrase"] = "another take"
+        self.studio.store.save(sound)
+        self.studio.say("")
+        self.assertEqual([drawn.type(item) for item in drawn.find_all()].count("oval"), 3)
         self.assertEqual(self.desk.scales["a"].drawn, ({}, {}, SIDE["a"]))      # nothing on A: nothing drawn
 
 

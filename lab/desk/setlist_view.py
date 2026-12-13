@@ -30,6 +30,9 @@ class SetlistView:
         self.sets = self.studio.sets
         self.frame = tk.Frame(parent, bg=DARK, padx=16, pady=13, highlightthickness=2, highlightbackground=RULE)
         self.key = None
+        self.row_keys = []
+        self.last_chosen = None
+        self.stacked = False
         self.rows = []
         self.pressed = None             # (index, y) where a press on a song's line began
 
@@ -62,6 +65,7 @@ class SetlistView:
                                highlightbackground=RULE, disabledforeground=DIM)
         self.level.pack(side="right", padx=(0, 6))
         named(self.level, self.level_words)
+        bottom.bind("<Configure>", self.fit_actions)
         adding = tk.Frame(self.frame, bg=mix(TILE, DARK, .5), highlightthickness=1, highlightbackground=RULE)
         adding.pack(side="bottom", fill="x", pady=(8, 0))
         self.add_line = tk.Entry(adding, font=(FONT, 10), bg=adding["bg"], fg=INK, relief="flat",
@@ -75,6 +79,29 @@ class SetlistView:
 
         self.view, self.holder = scrolled(self.frame)
         self.view.pack(fill="both", expand=True, pady=(10, 0))
+        self.holder.columnconfigure(0, weight=1)
+        wheel(self.view)
+        self.view.bind("<Configure>", lambda _: self.view.after_idle(self.show_chosen), add="+")
+
+    def show_chosen(self):
+        """Keep the chosen song in reach when the window narrows or the player moves through the set."""
+        i = self.sets.chosen
+        if i is None or i >= len(self.rows) or self.pressed is not None:
+            return
+        row = self.rows[i]
+        top, height = self.view.canvasy(0), self.view.winfo_height()
+        y, h = row.winfo_y(), row.winfo_height()
+        if y < top or y + h > top + height:
+            self.view.yview_moveto(y / max(1, self.holder.winfo_height()))
+
+    def fit_actions(self, event):
+        stacked = event.width < self.save.winfo_reqwidth() + self.level.winfo_reqwidth() + 6
+        if stacked == self.stacked:
+            return
+        self.stacked = stacked
+        self.save.pack_configure(side="bottom" if stacked else "right", fill="x" if stacked else "none")
+        self.level.pack_configure(side="bottom" if stacked else "right", fill="x" if stacked else "none",
+                                  padx=0 if stacked else (0, 6), pady=(0, 3) if stacked else 0)
 
     # ---- drawing ----
 
@@ -82,10 +109,15 @@ class SetlistView:
         sets, studio = self.sets, self.studio
         found = sets.current()
         on_show = studio.sound(studio.state.side)
-        key = (found["name"], tuple(sets.names()), sets.chosen, on_show and on_show.id, sets.asking,
-               tuple((item["request"], item.get("round"), item.get("sound"), sets.status(item), sets.is_ready(item))
-                     for item in found["items"]), sets.saving is not None, sets.matched(),
-               "set levels" in studio.doing)
+        if self.pressed is not None:
+            return
+        rows = [(item["request"], item.get("round"), item.get("sound"), sets.status(item, i), sets.is_ready(item),
+                 studio.store.revisions.get(item.get("sound")), sets.chosen == i,
+                 on_show and on_show.id if sets.chosen == i else None)
+                for i, item in enumerate(found["items"])]
+        busy = sets.saving is not None or "set levels" in studio.doing
+        matched = sets.matched()
+        key = (found["name"], tuple(sets.names()), rows, busy, matched, studio.phrase is not None)
         if key == self.key:
             return
         self.key = key
@@ -100,25 +132,32 @@ class SetlistView:
             chip = tk.Label(self.others, text=other, bg=DARK, fg=SUBTLE, font=(FONT, 9), cursor="hand2", padx=6)
             chip.pack(side="left")
             chip.bind("<ButtonRelease-1>", lambda _, other=other: sets.open_set(other))
-        for child in self.holder.winfo_children():
-            child.destroy()
-        self.rows = []
-        for index, item in enumerate(found["items"]):
-            self.rows.append(self.line(index, item, on_show))
-        wheel(self.view)
-        ready = any(item.get("sound") for item in found["items"])
-        self.save.configure(state="normal" if ready and sets.saving is None else "disabled")
-        enough = sum(bool(item.get("sound")) for item in found["items"]) >= 2
-        self.level.configure(state="normal" if enough and not sets.matched() and "set levels" not in studio.doing
-                             else "disabled")
+        while len(self.rows) > len(rows):
+            self.rows.pop().destroy()
+        for index, key in enumerate(rows):
+            if index < len(self.rows):
+                if self.row_keys[index] == key:
+                    continue
+                self.rows[index].destroy()
+            row = self.line(index, found["items"][index], on_show)
+            self.rows[index:index + 1] = [row]
+            wheel(self.view, row)
+        if sets.chosen != self.last_chosen:
+            self.last_chosen = sets.chosen
+            self.view.after_idle(self.show_chosen)
+        self.row_keys = rows
+        count = sum(bool(item.get("sound")) for item in found["items"])
+        self.save.configure(state="normal" if count and not busy else "disabled")
+        can_match = count >= 2 and studio.phrase is not None and not matched and not busy
+        self.level.configure(state="normal" if can_match else "disabled")
 
     def line(self, index, item, on_show):
         sets = self.sets
         chosen = sets.chosen == index
         bg = mix(SIDE["b"], DARK, .14) if chosen else DARK
         row = tk.Frame(self.holder, bg=bg, cursor="hand2", padx=6, pady=5)
-        row.pack(fill="x", pady=(0, 2))
-        status = sets.status(item)
+        row.grid(row=index, column=0, sticky="ew", pady=(0, 2))
+        status = sets.status(item, index)
         number = tk.Label(row, text=str(index + 1), bg=bg, fg=SUBTLE, font=(FONT, 9), width=2, anchor="e")
         number.pack(side="left", anchor="n")
         glyph, color, said = MARKS[status]
@@ -132,7 +171,6 @@ class SetlistView:
         mark.pack(side="left", anchor="n")
         named(mark, said)
         words = tk.Frame(row, bg=bg)
-        words.pack(side="left", fill="x", expand=True)
         title = tk.Label(words, text=item["request"], bg=bg, fg=INK, font=(FONT, 10, "bold" if chosen else "normal"),
                          anchor="w", justify="left", wraplength=260)
         title.pack(fill="x")
@@ -140,9 +178,12 @@ class SetlistView:
         sound = sets.sound_name(item)
         if sound:
             # The sound, and its parts as the footswitches will hold them.
-            under = tk.Label(words, text="   ".join([sound, " · ".join(sets.parts(item))]).strip(), bg=bg,
+            under = tk.Label(words, text=sound, bg=bg,
                              fg=SUBTLE, font=(FONT, 9), anchor="w", justify="left", wraplength=260)
             under.pack(fill="x")
+            scenes = sets.parts(item)
+            if scenes:
+                named(under, " · ".join(scenes))
             parts.append(under)
         cross = tk.Label(row, text=GLYPH["not this"], bg=bg, fg=DIM, font=icon_font(10), cursor="hand2", padx=4)
         cross.pack(side="right", anchor="n")
@@ -155,6 +196,14 @@ class SetlistView:
             check.pack(side="right", anchor="n")
             check.bind("<ButtonRelease-1>", lambda _: sets.use(index))
             named(check, "The sound for this song" if used else "Make the sound on show this song's")
+        words.pack(side="left", fill="x", expand=True)
+
+        def fit(event):
+            title.configure(wraplength=max(1, event.width - 4))
+            if sound:
+                under.configure(wraplength=max(1, event.width - 4))
+
+        words.bind("<Configure>", fit)
         for part in parts:
             part.bind("<ButtonPress-1>", lambda event, index=index: self.press(index, event))
             part.bind("<ButtonRelease-1>", lambda event, index=index: self.release(index, event))
@@ -162,6 +211,10 @@ class SetlistView:
 
     def level_words(self):
         found = self.sets.current()
+        if self.sets.saving is not None:
+            return "Saving the set…"
+        if self.studio.phrase is None:
+            return "Record or choose a phrase first"
         if "set levels" in self.studio.doing:
             return "Measuring the songs' levels…"
         if self.sets.matched():
@@ -172,6 +225,8 @@ class SetlistView:
                 "set, the tone left alone")
 
     def save_words(self):
+        if "set levels" in self.studio.doing:
+            return "Measuring the songs’ levels…"
         if self.sets.saving is not None:
             return "Saving the set…"
         if not any(item.get("sound") for item in self.sets.current()["items"]):

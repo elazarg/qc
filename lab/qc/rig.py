@@ -18,7 +18,7 @@ from qc_mcp import leveling
 from lab.sound import catalog
 from lab.sound.chain import differences
 from lab.qc.slots import BUILD, BUILD_NAME, cache_name
-from lab.qc.unit import Mismatch
+from lab.qc.unit import Mismatch, Stopped
 
 USB = (12, 14)   # the phrase from the computer in, the processed sound back to the computer
 
@@ -42,29 +42,38 @@ def held_silent(chain):
 class Rig:
     def __init__(self, unit, slots):
         self.unit, self.slots = unit, slots
+        self.recalled = False
 
-    def ready(self, chain, *, stop=None):
+    def ready(self, chain, *, stop=None, background=False):
         """A slot holding `chain`, recalled from the cache or built once. Returns (slot, what it holds)."""
-        self.slots.may_leave()
-        digest = chain.digest()
+        self.recalled = False
+        digest = chain.slot_key()
         slot = self.slots.cached(digest)
         if slot is not None:
+            self.slots.may_leave()
+            if background:
+                self.unit.guard()
             self.unit.slot = None
             held = self.unit.recall(slot)
-            if not differences(held, held_silent(chain)):
+            if self.unit.recalled_name == cache_name(digest) and not differences(held, held_silent(chain)):
+                self.recalled = True
                 self.unit.slot = slot
                 self.slots.touch(digest)
                 return slot, held
             self.slots.forget(digest)  # Someone changed that slot. Build it again.
-        return self.build(chain, stop=stop)
+        return self.build(chain, stop=stop, background=background)
 
-    def build(self, chain, *, stop=None, store=True):
+    def build(self, chain, *, stop=None, store=True, background=False):
         """Assemble `chain` on the build slot and store it in the cache. Without `store` it stays on the build slot,
         to be played at once (and stored later, `Engine.keep`). Returns (slot, what it holds)."""
         self.slots.may_leave()
-        digest = chain.digest()
+        digest = chain.slot_key()
         self.slots.refresh()                # the player may have saved a preset into the build slot since
         self.slots.claim(BUILD, BUILD_NAME)
+        if stop is not None and stop.is_set():
+            raise Stopped("Stopped.")
+        if background:
+            self.unit.guard()
         self.unit.slot = None
         self.unit.recall(BUILD)
         self.unit.slot = BUILD
@@ -75,6 +84,8 @@ class Rig:
         self.slots.refresh()
         target = self.slots.place_for(digest)
         self.slots.claim(target, cache_name(digest))
+        if stop is not None and stop.is_set():
+            raise Stopped("Stopped.")
         held = self.unit.store(target, cache_name(digest))
         wrong = differences(held, held_silent(chain))
         if wrong:

@@ -54,13 +54,13 @@ class Listening:
         self.idle_seconds = IDLE_SECONDS
         self.live_idle_seconds = LIVE_IDLE_SECONDS
         self.free_since = None          # since when the unit has been left alone
-        self.kept = set()                 # digests of sounds put up to play whose storing in the cache was asked
         self.hearing = None               # the sound a silent listen in flight is for
         self.listen_after = 0.            # no silent listen before this (after one the unit turned away)
         self.looking = False              # asking the unit what it is on, before borrowing it
         self.looked = False               # ... and it was on one of the app's own slots, in this quiet stretch
         self.away = False                 # the player chose a preset of their own on the unit: it is left alone
         self.borrowed = False             # something used the unit: A and B are made ready again afterwards
+        self.prepared_set = None
         self.settled = None               # what was on show when nothing was left to hear or prepare
         self.quick_levels = {}            # sound id -> short measurement or failure, for its exact setting
         self.stations = Stations(self)    # the line: a sound as it leaves each block of its chain
@@ -97,7 +97,7 @@ class Listening:
         part of it, this chain, and the scene heard (any scene, when the sound's scenes do not differ). Every
         question of whether a measurement holds is answered by comparing with this."""
         studio = self.studio
-        return (studio.phrase_key(), sound.chain.digest(),
+        return (studio.phrase_key(), sound.chain.audio_key(),
                 studio.state.scene if sound.chain.scenes_in_use() > 1 else 0)
 
     @staticmethod
@@ -119,6 +119,8 @@ class Listening:
         if not sound.knobs:
             return heard
         shaped = heard.get("shaped") or {}
+        if shaped.get("verified", {}).get("knobs") == sound.knobs:
+            shaped = shaped["verified"]
         # The shaped measurement is kept inside the one it was compared with; one written before that was so says
         # itself what it was made on.
         made_on = self.made_on({**heard, **{key: shaped[key] for key in ("phrase", "scene") if key in shaped}})
@@ -179,7 +181,7 @@ class Listening:
             return                                  # the studio's own listening: the quiet stretch goes on
         quiet = studio.strings_quiet(now)
         if not (studio.opened and (not studio.state.mode or quiet) and studio.audio_held_by is None
-                and studio.phrase is not None and not studio.host.busy and studio.host.failed is None):
+                and not studio.host.busy and studio.host.failed is None):
             self.free_since, self.looked = None, False
             return
         if self.free_since is None:
@@ -191,6 +193,10 @@ class Listening:
         # The guitar comes first: with it live, the unit is lent only after a long quiet (docs/PLAYING_FIRST.md).
         wait = self.live_idle_seconds if studio.live else self.idle_seconds
         idle = now - self.free_since >= wait
+        if idle and not self.borrowed and (self.keep() or self.ready_set()):
+            return
+        if studio.phrase is None:
+            return
         if studio.media_reference is not None and idle:
             sound = self.needs_level()
             if sound is not None:
@@ -219,8 +225,6 @@ class Listening:
             self.listen(sound)
         elif station is not None:
             self.stations.listen(*station)
-        elif self.keep() or self.ready_set():
-            pass
         elif self.borrowed:
             self.borrowed = False
             studio._show()                            # listening used the unit: A and B go back, knobs as they stand
@@ -236,11 +240,25 @@ class Listening:
         if studio.state.compare or studio.state.shown != "single" or not planned:
             return False
         chain = planned[studio.state.side == "b"][0]
-        if chain is None or chain.digest() in self.kept:
+        if chain is None or chain.slot_key() in studio.host.cache_keys:
             return False
-        self.kept.add(chain.digest())
-        studio.later(studio.host.call("keep"), lambda stored: None, lambda error: None, doing="keep")
+        if not self.looked:
+            self.look_first()
+            return True
+
+        def done(stored):
+            if not stored:
+                self.free_since, self.looked = None, False
+
+        studio.later(studio.host.call("keep"), done, self.cache_missed, doing="keep")
         return True
+
+    def cache_missed(self, error):
+        kind = getattr(error, "kind", "")
+        if kind not in STOPPED:
+            self.turned_away(kind, error)
+        else:
+            self.free_since = None
 
     def ready_set(self):
         """With the set open and one sound played, build the next song's sound not yet cached into the unit's cache
@@ -250,23 +268,32 @@ class Listening:
         if not studio.state.setlist or studio.state.compare or studio.state.shown != "single":
             return False
         sets = studio.sets
+        items = sets.current()["items"]
+        state = (sets.chosen, studio.state.scene, studio.phrase_key(), studio.host.cache_keys,
+                 studio.media_reference, studio.listening,
+                 tuple((item.get("sound"), studio.store.revisions.get(item.get("sound"))) for item in items))
+        if state == self.prepared_set:
+            return False
         for sound in sets.ahead():
             chain = studio._audition(sound, None)[0][0]
-            if sound.id in sets.ready or ("set", chain.digest()) in self.kept:
+            key = chain.slot_key()
+            if key in studio.host.cache_keys:
+                if sets.ready.get(sound.id) != key:
+                    sets.ready[sound.id] = key
+                    studio._set()
                 continue
-            self.kept.add(("set", chain.digest()))
 
-            def done(cached, sound=sound):
+            def done(cached, sound=sound, key=key):
                 if cached:
-                    sets.ready.add(sound.id)
+                    sets.ready[sound.id] = key
                     studio._set()
 
-            def missed(error, key=("set", chain.digest())):
-                if getattr(error, "kind", "") in ("Stopped", "Played"):
-                    self.kept.discard(key)      # the guitar came back first: tried again at the next rest
-
-            studio.later(studio.host.call("cache", chain), done, missed, doing="cache")
+            if not self.looked:
+                self.look_first()
+                return True
+            studio.later(studio.host.call("cache", chain), done, self.cache_missed, doing="cache")
             return True
+        self.prepared_set = state
         return False
 
     def look_first(self):
@@ -332,8 +359,8 @@ class Listening:
             elif kind not in STOPPED:
                 self.turned_away(kind, error)
 
-        studio.later(studio.host.call("lab.tools.levels.audition_reading", sound.chain, sound.knobs, studio.phrase[1], scene),
-                     received, failed, doing="level measurement")
+        studio.later(studio.host.call("lab.tools.levels.audition_reading", sound.chain, sound.knobs, studio.phrase[1],
+                                      scene, interrupt=studio.live), received, failed, doing="level measurement")
 
     def turned_away(self, kind, error, wait=15):
         """The unit was not the app's to listen with. After the player chose another preset there, nothing is
@@ -434,8 +461,8 @@ class Listening:
         started.
 
         A knob can do something else on this amp than the table says (amp controls interact: docs/TONE_RESEARCH.md,
-        finding 8). One knob that measured the wrong way, or too little, is corrected once; nothing is measured
-        again for that correction, so this never loops."""
+        finding 8). One isolated turn that measured the wrong way or too little can be corrected once.
+        A final listen checks that correction without making another."""
         studio = self.studio
         if self.shaping is None:
             return False
@@ -453,7 +480,7 @@ class Listening:
             return False
         # The take, the part of it, the scene and the chain are fixed for the whole check: both measurements are
         # made on them, and a correction is made only while they are still what is on show.
-        inputs = (studio.phrase_key(), studio.phrase[1], studio.state.scene, sound.chain.digest(), sound.id)
+        inputs = (studio.phrase_key(), studio.phrase[1], studio.state.scene, sound.chain.audio_key(), sound.id)
         heard = self.heard(sound)
         if heard is not None and "failed" in heard:
             return False                            # it cannot be listened to: nothing to compare with
@@ -467,7 +494,7 @@ class Listening:
                      dropped=lambda: self.check_later(sound_id, turned))
         return True
 
-    def hear_shaped(self, sound, turned, inputs):
+    def hear_shaped(self, sound, turned, inputs, verifying=None):
         studio = self.studio
         sound_id, values = sound.id, dict(sound.knobs)
         phrase_key, _, scene = self.playing_as(sound)
@@ -482,11 +509,22 @@ class Listening:
             if fresh.knobs != values or self.heard(fresh) is None or not self.current(inputs):
                 return                              # turned again meanwhile: that turn is checked in its turn
             after = result.to_record()
-            found = knobs.check(fresh.heard, after, values)
-            correction = _correction(found, turned, values)
-            fresh.heard = {**fresh.heard, "shaped": {"phrase": phrase_key, "knobs": values,
-                                                     "scene": fresh.heard.get("scene", 0), **after, "check": found,
-                                                     "corrected": correction}}
+            prior = fresh.heard.get("shaped") or {}
+            previous = prior.get("verified") or prior
+            start = previous.get("knobs", {})
+            moves = {k: values.get(k, 0.) - start.get(k, 0.) for k in set(start) | set(values)
+                     if values.get(k, 0.) != start.get(k, 0.)}
+            # Several simultaneous changes cannot be attributed to any one knob.
+            before = (previous if start else fresh.heard) if len(moves) == 1 else {}
+            found = knobs.check(before, after, moves)
+            reading = {"phrase": phrase_key, "knobs": values, "scene": scene, **after, "check": found}
+            if verifying is not None:
+                prior["verified"] = reading
+                studio.store.save(fresh)
+                studio.say(verifying + " " + _checked_words(found, turned, None))
+                return
+            correction = _correction(found, turned, values, start)
+            fresh.heard = {**fresh.heard, "shaped": {**reading, "corrected": correction}}
             if correction:
                 key, old, new = correction
                 fresh.knobs = {name: value for name, value in {**values, key: new}.items() if value}
@@ -497,14 +535,19 @@ class Listening:
                 # Playing began meanwhile, which made A and B ready again: the corrected knobs go on as it plays.
                 for side in ("a", "b"):
                     if getattr(studio.state, side) == sound_id:
-                        studio.later(studio.host.call("turn", side, fresh.knobs), lambda moves: None)
-            studio.say(_checked_words(found, turned, correction))
+                        studio.later(studio.host.call("turn", studio.unit_side(side), fresh.knobs), lambda moves: None)
+            words = _checked_words(found, turned, correction)
+            if correction and not studio.state.mode and fresh.knobs:
+                self.hear_shaped(fresh, turned, inputs, verifying=words)
+            else:
+                studio.say(words)
 
         def failed(error):
             self.hearing = None
             kind = getattr(error, "kind", "")
             if kind in STOPPED:
-                self.check_later(sound_id, turned)     # the player's own playing stopped it: checked afterwards
+                if verifying is None:
+                    self.check_later(sound_id, turned)
                 return
             if kind in NOT_THE_SOUND:
                 self.turned_away(kind, error)
@@ -522,14 +565,15 @@ def _earlier_tests(heard):
     return isinstance(probe, dict) and probe.get("version", 1) < 2
 
 
-def _correction(found, turned, values):
-    """The one correction a check allows: the knob turned that measured the wrong way or too little and is turned
-    furthest, its position scaled (further for too little, back for the wrong way), never past its limits or by
-    more than `CORRECTION_LIMIT`. Returns (knob, old position, new position) or None."""
-    wrong = [key for key in turned if key in found and found[key]["verdict"] in CORRECTION and values.get(key)]
+def _correction(found, turned, values, start):
+    """Scale a single measured move, further for too little, back for the wrong way. Never move
+    past the limits or by more than `CORRECTION_LIMIT`. Returns (knob, old position, new position) or None."""
+    wrong = [key for key in turned if key in found and found[key]["verdict"] in CORRECTION
+             and not found[key]["proxy"] and values.get(key)]
     for key in sorted(wrong, key=lambda key: -abs(values[key])):
         old = values[key]
-        wanted = old * CORRECTION[found[key]["verdict"]]
+        base = start.get(key, 0.)
+        wanted = base + (old - base) * CORRECTION[found[key]["verdict"]]
         wanted = old + max(-CORRECTION_LIMIT, min(CORRECTION_LIMIT, wanted - old))
         new = round(max(knobs.KNOBS[key][1], min(1., wanted)), 2)
         if new != old:

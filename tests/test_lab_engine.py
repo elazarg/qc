@@ -438,6 +438,71 @@ class MovedAwayTest(EngineCase):
         self.assertEqual(len(calls), 1)
         self.assertFalse(self.device.dirty)
 
+    def test_a_clean_selection_before_a_background_build_survives_without_even_a_recall(self):
+        self.engine.present("b", one_row(PLEXI, V30))
+        self.engine.play("b", "guitar", strings=True)
+        self.device.player_selects(MY_PRESETS, 9)
+        self.device.log.clear()
+        with self.assertRaises(Moved):
+            self.engine.cache(one_row(HIWATT, GREENBACK))
+        self.assertTrue(self.engine.watch()["moved"])
+        self.assertEqual(self.device.log, [])
+
+    def test_a_selection_during_a_background_build_is_not_replaced_on_the_way_back(self):
+        self.engine.present("b", one_row(PLEXI, V30))
+        self.engine.keep()
+        self.switch_after_the_first("add_block")
+        self.device.log.clear()
+        with self.assertRaises(Moved):
+            self.engine.cache(one_row(HIWATT, GREENBACK))
+        self.assertEqual(self.unit.position()["position"], 9)
+        self.assertEqual(self.device.log[-1][0], "add")
+        self.assertFalse(self.device.dirty)
+
+    def test_a_note_during_a_background_build_brings_back_the_played_sound_before_storing(self):
+        from lab.hearing.audio import Played
+
+        self.engine.present("b", one_row(PLEXI, V30))
+        self.engine.keep()
+        self.engine.play("b", "guitar", strings=True)
+        self.device.log.clear()
+        add = self.device.add_block
+
+        def played(*args, **options):
+            result = add(*args, **options)
+            self.engine.audio.playing = True
+            return result
+
+        self.device.add_block = played
+        with self.assertRaises(Played):
+            self.engine.cache(one_row(HIWATT, GREENBACK))
+        self.assertNotIn("save", [call for call, _ in self.device.log])
+        self.assertEqual(self.unit.read().block(0, 0).model, PLEXI)
+        self.assertTrue(self.unit.read().rows[0].inlet)
+
+    def test_a_new_note_prevents_a_background_build(self):
+        from lab.hearing.audio import Played
+
+        self.engine.present("b", one_row(PLEXI, V30))
+        self.engine.play("b", "guitar", strings=True)
+        self.engine.audio.playing = True
+        self.device.log.clear()
+        with self.assertRaises(Played):
+            self.engine.cache(one_row(HIWATT, GREENBACK))
+        self.assertEqual(self.device.log, [])
+
+    def test_a_position_in_the_cache_range_alone_is_no_reason_to_discard_unsaved_edits(self):
+        from lab.qc.slots import Unsaved
+
+        self.device.save_slot(TONE_LAB, 222, "Song", [(PLEXI, {})])
+        self.device.player_selects(TONE_LAB, 222)
+        self.device.dirty = True
+        with self.assertRaises(Unsaved):
+            self.slots.may_leave()
+        self.engine.close()
+        self.assertEqual(self.unit.position()["position"], 222)
+        self.assertTrue(self.device.dirty)
+
     def test_closing_leaves_a_saved_preset_the_player_chose_and_edited(self):
         slot, _ = self.engine.save(one_row(HIWATT, V30), "Kept")
         self.device.player_selects(TONE_LAB, slot["position"])

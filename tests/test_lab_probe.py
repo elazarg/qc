@@ -266,6 +266,24 @@ class ClickTest(unittest.TestCase):
         self.assertAlmostEqual(found.echo_ms, 350, delta=3)
         self.assertAlmostEqual(analyse(early[:, None]).click_ms, -5., delta=.1)
 
+    def test_stereo_harmonics_change_smoothly_as_the_driven_side_gets_louder(self):
+        driven = np.tanh(12 * TONES)
+        left, right = [analyse(np.column_stack((TONES, level * driven))).distortion_db for level in (.21, .22)]
+        self.assertLess(abs(left - right), 1.)
+        self.assertGreater(left, -30.)
+        self.assertLess(right, -5.)
+
+    def test_an_echo_only_on_the_quieter_side_is_still_heard(self):
+        result = analyse(np.column_stack((TONES, .65 * delay(TONES))))
+        self.assertAlmostEqual(result.echo_ms, 350., delta=6.)
+
+    def test_an_octave_up_is_not_a_huge_harmonic_ratio(self):
+        shifted = TONES.copy()
+        start = layout()["tone"]
+        shifted[start:] = PEAK * np.sin(2 * np.pi * 2 * F1 * N[start:] / RATE)
+        with self.assertRaisesRegex(ValueError, "196 Hz"):
+            analyse(shifted)
+
     def test_a_click_lost_in_what_is_already_sounding_measures_nothing(self):
         found = through(noisy(-20))
         for value in (found.click_ms, found.echo_ms, found.late_energy_db, found.decay_rt60_s, found.rings_on):

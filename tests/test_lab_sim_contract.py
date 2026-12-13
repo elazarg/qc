@@ -729,14 +729,7 @@ class LateTest(unittest.TestCase):
                 unit.apply(lead_and_rhythm())
             self.assertEqual(inputs(device), [], calls)
 
-    @unittest.expectedFailure
     def test_a_recalled_preset_that_shows_a_read_late_is_not_taken_for_the_one_before(self):
-        # Expected to fail, and left so until a trace from the real unit says whether it can happen: `Unit.recall`
-        # waits for the position to change and then trusts the first preset it reads. A unit that says where it
-        # is before its preset has loaded would hand back the preset selected before as the one recalled.
-        # `Rig.ready` would then take a cached chain for changed and build it again (slow, not wrong), and a
-        # build would start from a stale picture of the slot (caught by the checks that follow). Waiting for
-        # "another preset" needs the name the slot should hold, which `recall` is not given.
         device = Unsteady(late=1, late_calls={"recall"})
         device.save_slot(MY_PRESETS, 5, "Mine", [(PLEXI, {})])
         device.save_slot(MY_PRESETS, 6, "Other", [(V30, {})])

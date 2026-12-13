@@ -312,7 +312,7 @@ class HistoryPanelTest(DeskCase):
         self.assertEqual(box.get(1).strip(), "Sound 69")                   # newest first
         chosen = history_rows(self.home)[5][0]
         measured = self.studio.store.sound(chosen)                         # measured after the panel was drawn
-        measured.heard = {"phrase": "p", "digest": measured.chain.digest(), "level_db": -20.}
+        measured.heard = {"phrase": "p", "digest": measured.chain.audio_key(), "level_db": -20.}
         self.studio.store.save(measured)
         box.selection_set(5)
         self.press("Put on B")
@@ -424,7 +424,7 @@ class DrawingTest(DeskCase):
         self.open()
         sound = Sound("Plexi", one_row(PLEXI, V30), {"kind": "designed"})
         sound.heard = {"failed": "Nothing came back.", "phrase": self.studio.phrase_key(),
-                       "digest": sound.chain.digest(), "scene": 0}
+                       "digest": sound.chain.audio_key(), "scene": 0}
         self.studio.idle_seconds = 999.
         self.studio.put("b", sound)
         self.assertIn("could not be listened to", self.desk.tiles["b"][2]["text"])

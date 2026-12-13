@@ -93,7 +93,7 @@ class HeardAgainTest(FlowCase):
     def test_a_sound_heard_with_the_earlier_test_signals_is_listened_to_again_after_the_ones_never_heard(self):
         self.studio.idle_seconds = 30.
         old = Sound("Old", one_row(PLEXI, V30), {"kind": "designed"})
-        old.heard = {**record(probe={"version": 1}), "phrase": self.studio.phrase_key(), "digest": old.chain.digest(),
+        old.heard = {**record(probe={"version": 1}), "phrase": self.studio.phrase_key(), "digest": old.chain.audio_key(),
                      "scene": 0}
         del old.heard["probe"]["version"]                 # as the first layout wrote it
         new = Sound("New", one_row(HIWATT, GREENBACK), {"kind": "designed"})
@@ -103,8 +103,8 @@ class HeardAgainTest(FlowCase):
         sent = self.sent()
         self.studio.idle_seconds = 0.
         self.settle()
-        heard = [args[0].digest() for name, args in sent if name == "hear"]
-        self.assertEqual(heard, [new.chain.digest(), old.chain.digest()])
+        heard = [args[0].audio_key() for name, args in sent if name == "hear"]
+        self.assertEqual(heard, [new.chain.audio_key(), old.chain.audio_key()])
         self.assertEqual(self.studio.sound("a").heard["probe"]["version"], 2)
         self.settle()
         self.assertEqual(len([name for name, _ in sent if name == "hear"]), 2)       # and not again
@@ -143,7 +143,18 @@ class StoppedReplayTest(FlowCase):
 
 
 class ChoiceTest(FlowCase):
+    def test_marking_a_sound_in_play_is_not_a_choice_against_the_hidden_side(self):
+        self.studio.compare(False)
+        self.studio.put("a", Sound("Plexi", one_row(PLEXI, V30), {"kind": "designed"}))
+        self.studio.put("b", Sound("Hiwatt", one_row(HIWATT, GREENBACK), {"kind": "designed"}))
+        self.settle()
+        self.studio.mark("keeper", "b")
+        self.assertIn("keeper", self.studio.sound("b").marks)
+        self.assertFalse((self.folder / "choices.jsonl").exists())
+
+
     def test_a_choice_says_which_press_it_was(self):
+        self.studio.compare(True)
         self.studio.put("a", Sound("Plexi", one_row(PLEXI, V30), {"kind": "designed"}))
         self.studio.put("b", Sound("Hiwatt", one_row(HIWATT, GREENBACK), {"kind": "designed"}))
         self.settle()
@@ -254,7 +265,7 @@ class EvidenceTest(StudioCase):
     def test_a_measurement_belongs_to_the_part_of_the_phrase_it_was_made_on(self):
         self.put_two()
         b = self.studio.sound("b")
-        b.heard = {"phrase": self.studio.phrase_key(), "digest": b.chain.digest(), "level_db": -20.,
+        b.heard = {"phrase": self.studio.phrase_key(), "digest": b.chain.audio_key(), "level_db": -20.,
                    "loudness_lufs": -20.}
         self.studio.store.save(b)
         self.assertIsNotNone(self.studio.evidence(self.studio.store.sound(b.id)))
@@ -263,7 +274,7 @@ class EvidenceTest(StudioCase):
 
     def test_a_measurement_of_the_first_scene_does_not_hold_for_another(self):
         sound = Sound("Switched", switched(), {"kind": "designed"})
-        sound.heard = {"phrase": self.studio.phrase_key(), "digest": sound.chain.digest(), "scene": 0, "level_db": -20.}
+        sound.heard = {"phrase": self.studio.phrase_key(), "digest": sound.chain.audio_key(), "scene": 0, "level_db": -20.}
         self.assertIsNotNone(self.studio.evidence(sound))
         self.studio.set(scene=1)
         self.assertIsNone(self.studio.evidence(sound))
@@ -281,9 +292,9 @@ class EvidenceTest(StudioCase):
             return record
 
         a, b = one_row(PLEXI, V30), one_row(HIWATT, GREENBACK)
-        self.studio.put("a", Sound("A", a, {"kind": "designed"}, heard=heard(.0, a.digest())))
+        self.studio.put("a", Sound("A", a, {"kind": "designed"}, heard=heard(.0, a.audio_key())))
         self.studio.put("b", Sound("B", b, {"kind": "designed"}, knobs={"brightness": -.5},
-                                   heard=heard(.1, b.digest(), shaped=-.4)))
+                                   heard=heard(.1, b.audio_key(), shaped=-.4)))
         self.settle()
         lines = " ".join(self.studio.difference())
         self.assertIn("0.4 octave darker", lines)
@@ -325,7 +336,8 @@ class ShapeCheckTest(StudioCase):
         self.host.call = noting
         self.studio.turn({"brightness": .3}, "b")
         self.settle(30)
-        self.assertEqual(asked, [("hear", 1), ("hear_shaped", 1)])
+        self.assertEqual(asked, [("hear", 1), ("hear_shaped", 1), ("hear_shaped", 1)])
+        self.assertEqual(self.studio.sound("b").heard["shaped"]["verified"]["scene"], 1)
         self.assertEqual(self.studio.sound("b").heard["scene"], 1)
         self.assertEqual(self.studio.sound("b").heard["shaped"]["scene"], 1)
 
@@ -335,7 +347,7 @@ class ShapeCheckTest(StudioCase):
         elsewhere = Sound("Same elsewhere", one_row(PLEXI, V30), {"kind": "designed"})
         self.studio.store.save(elsewhere)
         inputs_ = (self.studio.phrase_key(), self.studio.phrase[1], self.studio.state.scene,
-                   elsewhere.chain.digest(), elsewhere.id)
+                   elsewhere.chain.audio_key(), elsewhere.id)
         self.assertFalse(self.studio._current(inputs_))
 
 

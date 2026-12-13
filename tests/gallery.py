@@ -232,6 +232,9 @@ class Gallery:
             sets.pick(2)
 
         self.shoot("setlist-chosen", chosen)
+        sets.use()
+        self.shoot("setlist-shape", lambda: self.desk.toggle("Shape"))
+        self.desk.toggle("Shape")
         studio.setlist(False)
         studio.assistant.run = self.script
         self.pump()

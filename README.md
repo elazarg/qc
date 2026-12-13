@@ -70,6 +70,8 @@ The app never recalls over a preset with unsaved edits: it waits, and says so, u
 
 Only models found to work on this unit are offered: plugins you do not own (Gojira, Soldano, Petrucci, Rabea, Misha, Tim Henson and others) are refused or pass the guitar through untouched, and are left out. The processing each model needs, and the unit's named settings, were read from this unit (CorOS 4.1.1); after a firmware update, `python -m lab budget` and `python -m lab named-settings` read them again.
 
+**Match levels** checks each song's first part against the target and checks peak headroom in every scene. If you change the phrase or the chosen sounds, match again. **Save the set to QC** uses the songs' own levels and Shape positions. If a save stops midway, pressing it again checks the confirmed slots before continuing.
+
 ## Your data
 
 Sounds, rounds, songs, phrases, the Guitar Learner's recordings and labels (`learner`), the assistant's ledger, the unit's directory and its named settings (`device-presets.json`), and the start-up log live in `%LOCALAPPDATA%\Tone Lab` (`TONE_LAB_HOME` overrides it). The first start checks what the app needs, once (`python -m lab doctor` repeats the checks), and brings in the history an earlier version of the app left in `tone_sessions` in the program folder; `python -m lab migrate` does that again and adds only what is new. The Guitar Learner's data and the named settings kept there are copied to the data folder the first time they are needed; the originals are left as they were.
