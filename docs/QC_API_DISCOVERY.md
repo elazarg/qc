@@ -49,6 +49,6 @@ The legacy `inspect` CLI initially reproduced a native PortAudio shutdown crash.
 - Extend hardware evidence to split/mix routing, playback during manual changes, and saving then recalling a directly loaded copy. The first write check used the existing exclusive engine and its silent cache.
 - Expose guarded write intents to the CLI or agents after testing the handoff against real intervening edits. The preview fingerprint does not authorize a write. Cortex Control and Tone Lab still take turns when the app needs to write, and the CLI and MCP currently require the desk to release the device before observing it.
 
-The complete implementation and promotion criteria are in the [discovery plan](QC_API_PLAN.md). Raw traces from this run are private.
+The [QC workflow review and plan](QC_API_PLAN.md) ranks the opportunities for the desk and lists the [hardware checks](QC_API_PLAN.md#hardware-checks-in-order) required to extend it. Raw traces from this run are private.
 
 The [compiled sender map](QC_WIRE_SPEC.md#compiled-sender-behavior-in-cortex-control-410) links 163 Cortex Control methods to actions and field paths in the inspected build. The [USB API specification](QC_WIRE_SPEC.md) records the later bidirectional captures, including labeled Cortex Control edits, settings, and preset save and recall. The same nested schema is available to MCP clients at `qc://wire-spec/4.0` and `qc://wire-spec/4.1`.

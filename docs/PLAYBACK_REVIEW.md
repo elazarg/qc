@@ -38,7 +38,7 @@ The follow-up run covered 1,242 tests in 174 seconds. Two opt-in hardware contra
 ### Limits and follow-up work
 
 - [Direct USB transfer](QC_WIRE_SPEC.md#generating-a-preset-from-a-design) replaced silent working grids on CorOS 4.1.1, including new designs assembled from previously learned rows. The desk can use this path on a cache miss and saves through the existing verified workflow. End-to-end latency, the sound of real models and live interruption timing still need measurement.
-- A receipt confirms the last verified write. Retry checks the destination and name. External changes that keep the same slot and name could still go undetected.
+- A receipt confirms the last verified write. Retry checks the destination and name. The [QC workflow check](QC_API_PLAN.md#repeat-the-baseline-offline) reproduced a missed change when a preset was replaced in the same slot under the same name.
 - The desk retains the current listen and its Shape check. A longer history by scene and calibration, a direct sustain test, and validating proposed changes on held-out takes are still open. [What should change when I play?](TRANSFORMATIONS.md) describes the research direction.
 - Follow-up rounds keep the whole-song request, scene, knobs and applicable evidence. A single sound for an entire song remains valid. Proving whether proposed song parts sound distinct needs measurements.
 
