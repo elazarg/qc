@@ -15,8 +15,8 @@ Carried over from the old search and match (`tone_search`, the search side of `l
 
 On the old desk results were recordings in session folders. On the new core they are sounds, so a result
 goes on A or B to be heard through the unit, and the descriptions of rendered sounds are kept in
-`search-cache.json` by the digest of the chain as heard (its Shape knobs applied) and the phrase, so a sound
-is rendered for matching once per phrase and again when its knobs move. Each description is written as soon
+`search-cache.json` by signal path, Shape positions, loop and observed rehearsal settings.
+Search renders scene A and keeps the measured USB offset with each result. Each description is written as soon
 as its sound is rendered, where the unit is held: stopping, leaving the tool or one sound that cannot be
 built costs nothing already rendered. A sound the unit will not build is noted and left out of the ranking.
 
@@ -37,7 +37,7 @@ from scipy import signal, stats
 from lab.hearing.audio import RATE, read_wave
 from lab.hearing.measure import match as match_levels, measure
 from lab.qc.unit import Mismatch, Refused, Stopped
-from lab.sound.sounds import describe as describe_chain
+from lab.sound.sounds import describe as describe_chain, write_whole
 from lab.desk.theme import FONT, INK, SOFT, SUBTLE, TILE
 from lab.tools.common import (Chips, FileChoice, Tool, button, caption, disclosure, gained, heard_chain, listbox,
                               phrase, play, render, room, said, section, sized, usual_folders)
@@ -89,7 +89,8 @@ class Tone:
 
     @classmethod
     def from_record(cls, record):
-        return cls(**{key: tuple(value) if isinstance(value, list) else value for key, value in record.items()})
+        return cls(**{key: tuple(value) if isinstance(value, list) else value for key, value in record.items()
+                      if key != "calibration"})
 
 
 def describe(samples):
@@ -278,24 +279,40 @@ def search(entries, query="", *, tones=None, reference=None, same_take=False, pr
 
 # ---- the cache of descriptions, and references ----
 
-def load_cache(folder):
+def load_cache(folder, *, writing=False):
     try:
         found = json.loads((Path(folder) / CACHE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        if not isinstance(found, dict) or not all(isinstance(item, dict) for item in found.values()):
+            raise ValueError("Incomplete tone descriptions")
+        return found
+    except FileNotFoundError:
         return {}
-    return found if isinstance(found, dict) else {}
+    except (OSError, ValueError) as error:
+        if writing:
+            raise OSError("The Tone search cache could not be read. It was left alone.") from error
+        return {}
 
 
 def save_cache(folder, cache):
     path = Path(folder) / CACHE
-    part = path.with_suffix(".part")
-    # Only the last 400 descriptions are kept; they cost a render each to make again.
-    part.write_text(json.dumps(dict(list(cache.items())[-400:])), encoding="utf-8")
-    part.replace(path)
+    # Keep the last 400 descriptions. Each costs a render to replace.
+    write_whole(path, json.dumps(dict(list(cache.items())[-400:])))
 
 
-def cache_key(digest, phrase_name):
-    return f"{digest}:{phrase_name}"
+def cached_description(cache, sound, studio):
+    """Match the exact replay, including loop edges and the signal path the QC used.
+
+    The first replay can establish calibration. Store its actual offset with the result.
+    """
+    context = studio.ear.measurement_context(sound.chain, 0)
+    offset = context.pop("calibration", None)
+    key = json.dumps([sound.chain.audio_key(), sound.knobs, studio.phrase_key(), context], sort_keys=True)
+    record = cache.get(key)
+    return key, record if record and record.get("calibration") == offset else None
+
+
+def render_reference(engine, chain, knobs, dry, scene, *, stop=None):
+    return render(engine, chain, dry, scene=scene, knobs=knobs, stop=stop)
 
 
 def references(folder):
@@ -322,7 +339,7 @@ def at_preview_level(samples):
 
 # ---- operations, run where the unit is held ----
 
-def describe_sounds(engine, chains, dry, *, stop=None):
+def describe_sounds(engine, chains, dry, knobs=None, *, stop=None):
     """Describe {cache key: chain}, each the phrase played silently through it, into the cache in the data folder.
 
     Each description is written as soon as it is made. A sound the unit will not build, or that returns
@@ -331,12 +348,14 @@ def describe_sounds(engine, chains, dry, *, stop=None):
     another preset on the unit, ends it with what was described so far kept.
     """
     folder = engine.slots.folder
+    cache = load_cache(folder, writing=True)
     described, issues = 0, {}
     for key, chain in chains.items():
         if stop is not None and stop.is_set():
             raise Stopped("Stopped.")
         try:
-            record = describe(render(engine, chain, dry, tail=1., stop=stop)).to_record()
+            record = describe(render(engine, chain, dry, scene=0, knobs=(knobs or {}).get(key),
+                                     tail=1., stop=stop)).to_record()
         except (ValueError, Refused) as error:
             record = {"issue": str(error)}          # this chain, whenever it is tried: remembered
             issues[key] = str(error)
@@ -345,7 +364,7 @@ def describe_sounds(engine, chains, dry, *, stop=None):
             continue
         else:
             described += 1
-        cache = load_cache(folder)
+        record["calibration"] = engine.offset
         cache.pop(key, None)                        # the newest last: the oldest are the ones dropped
         cache[key] = record
         save_cache(folder, cache)
@@ -434,25 +453,25 @@ class SearchTool(Tool):
             sounds = [sound for sound in sounds if sound.id in ids]
         elif scope == "The last 20":
             sounds = sounds[-20:]
-        return [entry(sound) for sound in sounds]
+        return [(sound, entry(sound)) for sound in sounds]
 
-    def tones(self):
-        taken = phrase(self.studio)
-        if taken is None:
+    def tones(self, entries):
+        if phrase(self.studio) is None:
             return {}
         cache = load_cache(self.folder)
         found = {}
-        for item in self.entries():
-            record = cache.get(cache_key(item["digest"], taken[0]))
+        for sound, _ in entries:
+            _, record = cached_description(cache, sound, self.studio)
             if record and "issue" not in record:
-                found[item["sound"]] = Tone.from_record(record)
+                found[sound.id] = Tone.from_record(record)
         return found
 
     def find(self):
         text = self.query.get().strip()
         if not text:
             return
-        self.results = search(self.entries(), text, tones=self.tones(), limit=20)
+        entries = self.entries()
+        self.results = search([item for _, item in entries], text, tones=self.tones(entries), limit=20)
         self.show("No sound answers those words." if not self.results else "")
 
     def show(self, empty=""):
@@ -525,7 +544,7 @@ class SearchTool(Tool):
             return
         item = self.captured_found[picked[0]]
         try:
-            self.set_reference(read_wave(item["file"]), item["name"], item.get("phrase"))
+            self.set_reference(read_wave(item["file"]), item["name"], item.get("loop", item.get("phrase")))
         except (OSError, ValueError) as error:
             self.say(str(error))
             return
@@ -536,8 +555,9 @@ class SearchTool(Tool):
         if sound is None or taken is None:
             self.say("Put a sound on A and choose a phrase first.")
             return
-        self.call("lab.tools.common.render", heard_chain(sound), taken[1],
-                  done=lambda wet: self.set_reference(wet, f"{sound.name} (on A)", taken[0]),
+        loop = self.studio.phrase_key()
+        self.call("lab.tools.search.render_reference", sound.chain, sound.knobs, taken[1], self.studio.state.scene,
+                  done=lambda wet: self.set_reference(wet, f"{sound.name} (on A)", loop),
                   working=f"Playing the phrase silently through {sound.name}…", renders=True)
 
     def hear_reference(self):
@@ -553,10 +573,11 @@ class SearchTool(Tool):
             self.say("Record or choose a phrase on the desk first.")
             return
         cache = load_cache(self.folder)
-        missing = {}
-        for item in self.entries():
-            if cache_key(item["digest"], taken[0]) not in cache:
-                missing[cache_key(item["digest"], taken[0])] = heard_chain(self.studio.store.sound(item["sound"]))
+        missing, knobs = {}, {}
+        for sound, _ in self.entries():
+            key, record = cached_description(cache, sound, self.studio)
+            if record is None:
+                missing[key], knobs[key] = sound.chain, sound.knobs
         if missing:
             def described(found):
                 self.rank()
@@ -568,7 +589,7 @@ class SearchTool(Tool):
                 self.rank()             # what was described before it ended is kept, and ranked
                 self.say(f"{error} The sounds described so far are ranked.")
 
-            self.call("lab.tools.search.describe_sounds", missing, taken[1], done=described, failed=ended,
+            self.call("lab.tools.search.describe_sounds", missing, taken[1], knobs, done=described, failed=ended,
                       working=f"Playing the phrase silently through {len(missing)} sounds…", renders=True)
         else:
             self.rank()
@@ -576,9 +597,9 @@ class SearchTool(Tool):
     def rank(self):
         if not self.alive():
             return
-        taken = phrase(self.studio)
-        same = bool(self.reference.get("phrase") and taken and self.reference["phrase"] == taken[0])
-        self.results = search(self.entries(), self.query.get().strip(), tones=self.tones(),
+        same = bool(self.reference.get("phrase") and self.reference["phrase"] == self.studio.phrase_key())
+        entries = self.entries()
+        self.results = search([item for _, item in entries], self.query.get().strip(), tones=self.tones(entries),
                               reference=self.reference["tone"], same_take=same, priorities=self.priority.get(),
                               limit=20)
         self.show("None of these sounds could be described." if not self.results else "")

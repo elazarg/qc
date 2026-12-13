@@ -15,10 +15,11 @@ from dataclasses import replace
 
 from qc_mcp import leveling
 
+from lab.qc import native
 from lab.sound import catalog
 from lab.sound.chain import differences
 from lab.qc.slots import BUILD, BUILD_NAME, cache_name
-from lab.qc.unit import Mismatch, Stopped
+from lab.qc.unit import Mismatch, Refused, Stopped
 
 USB = (12, 14)   # the phrase from the computer in, the processed sound back to the computer
 
@@ -44,42 +45,52 @@ class Rig:
         self.unit, self.slots = unit, slots
         self.recalled = False
 
-    def ready(self, chain, *, stop=None, background=False):
+    def ready(self, chain, *, stop=None, background=False, expected=None):
         """A slot holding `chain`, recalled from the cache or built once. Returns (slot, what it holds)."""
         self.recalled = False
         digest = chain.slot_key()
         slot = self.slots.cached(digest)
         if slot is not None:
             self.slots.may_leave()
-            if background:
-                self.unit.guard()
+            if background or expected is not None:
+                self.unit.guard(expected)
             self.unit.slot = None
             held = self.unit.recall(slot)
-            if self.unit.recalled_name == cache_name(digest) and not differences(held, held_silent(chain)):
+            if (self.unit.recalled_name == cache_name(digest) and self.slots.verified_grid(digest)
+                    and not differences(held, held_silent(chain))):
                 self.recalled = True
                 self.unit.slot = slot
                 self.slots.touch(digest)
                 return slot, held
             self.slots.forget(digest)  # Someone changed that slot. Build it again.
-        return self.build(chain, stop=stop, background=background)
+            if expected is not None:
+                expected = slot
+        return self.build(chain, stop=stop, background=background, expected=expected)
 
-    def build(self, chain, *, stop=None, store=True, background=False):
+    def build(self, chain, *, stop=None, store=True, background=False, directory_checked=False, expected=None):
         """Assemble `chain` on the build slot and store it in the cache. Without `store` it stays on the build slot,
         to be played at once (and stored later, `Engine.keep`). Returns (slot, what it holds)."""
-        self.slots.may_leave()
+        self.unit.check_scene_support(chain)
+        if not directory_checked:
+            self.slots.refresh()            # the player may have saved a preset into the build slot since
+        self.slots.may_leave(directory_checked=True)
         digest = chain.slot_key()
-        self.slots.refresh()                # the player may have saved a preset into the build slot since
         self.slots.claim(BUILD, BUILD_NAME)
+        if chain.native_only and (self.unit.firmware != native.FIRMWARE or not self.slots.held(BUILD)
+                                  or native.read(self.slots.folder, digest) is None):
+            raise Refused("This sound needs the original grid. Reopen the preset in Cortex Control.")
         if stop is not None and stop.is_set():
             raise Stopped("Stopped.")
-        if background:
-            self.unit.guard()
+        if background or expected is not None:
+            self.unit.guard(expected)
         self.unit.slot = None
         self.unit.recall(BUILD)
         self.unit.slot = BUILD
         wanted = held_silent(chain)
         held = self.unit.load_grid(self.slots, digest, wanted, stop=stop)
         if held is None:
+            if chain.native_only:
+                raise Refused("The original grid could not be loaded intact. Open it in Cortex Control.")
             held = self.unit.apply(wanted, stop=stop, fresh=True)
         if not store:
             return BUILD, held

@@ -26,6 +26,8 @@ that the unit turned away, says nothing about the sound and is made again later.
 import time
 
 from lab.desk.stations import Stations
+from lab.hearing.listen import calibration
+from lab.qc.rehearsal import signal_context
 from lab.sound import knobs
 
 SETTLE_SECONDS = 4.     # a turn is checked by listening once no knob has moved for this long
@@ -63,6 +65,8 @@ class Listening:
         self.prepared_set = None
         self.settled = None               # what was on show when nothing was left to hear or prepare
         self.quick_levels = {}            # sound id -> short measurement or failure, for its exact setting
+        self.setup = {}                   # the latest settings read from the unit in this session
+        self.round_trip = (None, None)    # (calibration file version, samples)
         self.stations = Stations(self)    # the line: a sound as it leaves each block of its chain
 
     # ---- what the studio tells it ----
@@ -92,6 +96,37 @@ class Listening:
 
     # ---- measurements, and whether they hold ----
 
+    def note_setup(self, setup):
+        if self.setup != setup:
+            self.setup = dict(setup)
+            self.settled = None
+            self.studio._set()
+
+    def measurement_context(self, chain, scene=None):
+        """Firmware, calibration and checked settings that can affect this USB replay."""
+        studio = self.studio
+        path = studio.folder / "calibration.json"
+        try:
+            stamp = path.stat().st_mtime_ns
+        except OSError:
+            stamp = None
+        firmware = studio.firmware or self.setup.get("firmware")
+        version = (firmware, stamp)
+        if self.round_trip[0] != version:
+            self.round_trip = (version, calibration(studio.folder, firmware) if stamp is not None else None)
+        setup = dict(self.setup) if self.setup.get("firmware") == firmware else {}
+        if firmware is not None:
+            setup["firmware"] = firmware
+        if self.round_trip[1] is not None:
+            setup["calibration"] = self.round_trip[1]
+        return signal_context(setup, chain, scene)
+
+    def _context_holds(self, record, sound):
+        current = self.measurement_context(sound.chain, self.playing_as(sound)[2])
+        recorded = record.get("measurement_context")
+        # Earlier readings have no checked setting values. Keep using them until a relevant setting is observed.
+        return recorded == current if recorded is not None else not current.keys() - {"firmware", "calibration"}
+
     def playing_as(self, sound):
         """What a measurement of `sound` must have been made on to hold for what plays now: this take and this
         part of it, this chain, and the scene heard (any scene, when the sound's scenes do not differ). Every
@@ -108,7 +143,7 @@ class Listening:
         """The record of listening to `sound` without its knobs, when it holds for what plays now, or None. It is
         the record of a listen that failed when it has "failed"."""
         heard = sound.heard
-        return heard if heard and self.made_on(heard) == self.playing_as(sound) else None
+        return heard if heard and self.made_on(heard) == self.playing_as(sound) and self._context_holds(heard, sound) else None
 
     def evidence(self, sound):
         """What was measured of `sound` as it plays now (this phrase, this chain, this scene, these knobs), or
@@ -124,7 +159,10 @@ class Listening:
         # The shaped measurement is kept inside the one it was compared with; one written before that was so says
         # itself what it was made on.
         made_on = self.made_on({**heard, **{key: shaped[key] for key in ("phrase", "scene") if key in shaped}})
-        return shaped if shaped.get("knobs") == sound.knobs and made_on == self.playing_as(sound) else None
+        if (shaped.get("knobs") == sound.knobs and made_on == self.playing_as(sound)
+                and self._context_holds({**heard, **shaped}, sound)):
+            return shaped
+        return None
 
     def level_evidence(self, sound):
         """Use full measurement when present, otherwise a short audition or verified saved trim."""
@@ -133,7 +171,8 @@ class Listening:
             return full
         for record in (self.quick_levels.get(sound.id), sound.origin.get("music_fit")):
             if (isinstance(record, dict) and record.get("knobs") == sound.knobs
-                    and self.made_on(record) == self.playing_as(sound) and "failed" not in record):
+                    and self.made_on(record) == self.playing_as(sound) and self._context_holds(record, sound)
+                    and "failed" not in record):
                 return record
         return full
 
@@ -327,7 +366,8 @@ class Listening:
             if evidence and evidence.get("true_peak_db") is not None:
                 continue
             tried = self.quick_levels.get(sound.id)
-            if tried and self.made_on(tried) == self.playing_as(sound) and tried["knobs"] == sound.knobs:
+            if (tried and self.made_on(tried) == self.playing_as(sound) and self._context_holds(tried, sound)
+                    and tried["knobs"] == sound.knobs):
                 continue
             return sound
         return None
@@ -343,7 +383,8 @@ class Listening:
 
         def received(result):
             self.hearing = None
-            self.quick_levels[sound.id] = {**record, **result}
+            self.quick_levels[sound.id] = {**record, **result,
+                                           "measurement_context": self.measurement_context(sound.chain, scene)}
             studio._set()
             if not studio.state.mode and not result.get("failed"):
                 planned = studio._audition(studio.sound("a"), studio.sound("b"))
@@ -419,7 +460,8 @@ class Listening:
             self.hearing = None
             fresh = studio.store.sound(sound_id)        # knobs or marks may have changed meanwhile
             # "probe" marks a record as made with the current tests: without it the sound would be listened to again.
-            fresh.heard = {"probe": None, "phrase": phrase_key, "digest": digest, "scene": scene, **result.to_record()}
+            fresh.heard = {"probe": None, "phrase": phrase_key, "digest": digest, "scene": scene, **result.to_record(),
+                           "measurement_context": self.measurement_context(sound.chain, scene)}
             if result.level_db is not None and result.level_db > -90:
                 fresh.tags = [tag for tag in fresh.tags if not tag.startswith("heard:")] + [
                     f"heard: {result.said()}"]
@@ -439,7 +481,8 @@ class Listening:
                     dropped()
                 return
             fresh = studio.store.sound(sound_id)
-            fresh.heard = {"failed": str(error), "phrase": phrase_key, "digest": digest, "scene": scene}
+            fresh.heard = {"failed": str(error), "phrase": phrase_key, "digest": digest, "scene": scene,
+                           "measurement_context": self.measurement_context(sound.chain, scene)}
             fresh.tags = [tag for tag in fresh.tags if not tag.startswith("heard:")]
             studio.store.save(fresh)
             studio.fault(f"Could not listen to {name}: {error}")
@@ -517,7 +560,8 @@ class Listening:
             # Several simultaneous changes cannot be attributed to any one knob.
             before = (previous if start else fresh.heard) if len(moves) == 1 else {}
             found = knobs.check(before, after, moves)
-            reading = {"phrase": phrase_key, "knobs": values, "scene": scene, **after, "check": found}
+            reading = {"phrase": phrase_key, "knobs": values, "scene": scene, **after, "check": found,
+                       "measurement_context": self.measurement_context(sound.chain, scene)}
             if verifying is not None:
                 prior["verified"] = reading
                 studio.store.save(fresh)

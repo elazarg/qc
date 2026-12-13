@@ -13,6 +13,7 @@ from lab.qc import assets
 from lab.qc.unit import CEILING_DB
 from lab.sound import catalog
 from lab.sound.chain import COLUMNS, ROWS, SCENES, from_preset
+from lab.sound.grid import GRID, retained
 from lab.sound.sounds import write_whole
 
 
@@ -21,8 +22,6 @@ FIRMWARE = "4.1.1"
 EXCLUDED = {"FX Loop", "Loopers", "Synth", "IRLoaders", "Neural Capture", "Neural Capture Internal",
             "IOSettings Internal", "InputGateControl", "Internal Routing", "Lane output control",
             "Mixer", "Splitter", "Tempo control"}
-GRID = ("chains", "bypass", "scene_labels", "stomp_mode_assignments", "stomp_is_momentary",
-        "layout_code_1", "layout_code_2", "recompile_code_1", "recompile_code_2", "side_chain_follow_exists")
 
 
 def complete(preset):
@@ -55,21 +54,11 @@ def complete(preset):
     return not any(assets.references(block) for _, _, block in from_preset(preset).blocks)
 
 
-def _grid(preset):
-    """Only grid fields can cross from an import into a working preset."""
-    result = deepcopy(preset)
-    result.DiscardUnknownFields()
-    for field, _ in result.ListFields():
-        if field.name not in GRID:
-            result.ClearField(field.name)
-    return result
-
-
 def keep(folder, preset):
     """Keep a private copy for the next build. Leave an existing copy alone, even if damaged."""
     if not complete(preset):
         return False
-    grid = _grid(preset)
+    grid = retained(preset)
     grid.modified_version.append(FIRMWARE)
     path = folder / "grids" / (from_preset(grid).slot_key() + ".pb")
     data = grid.SerializeToString(deterministic=True)
@@ -108,7 +97,7 @@ def on_build(source, base, wanted):
     target = deepcopy(base)
     for field in GRID:
         target.ClearField(field)
-    target.MergeFrom(_grid(source))
+    target.MergeFrom(retained(source))
     for lane in target.chains:
         lane.in_portid = 0
     return target if from_preset(target) == wanted else None

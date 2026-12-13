@@ -26,8 +26,9 @@ from pathlib import Path
 import re
 
 from lab import knowledge
+from lab.qc import assets
 from lab.qc.unit import Stopped
-from lab.qc.slots import BUILD, BUILD_NAME, CACHE_PREFIX, CACHE_SLOTS, MY_PRESETS, OLD_APP, TONE_LAB_NAME
+from lab.qc.slots import BUILD, BUILD_NAME, CACHE_PREFIX, CACHE_SLOTS, MY_PRESETS, OLD_APP, TONE_LAB_NAME, saving_layout
 
 FILE = "directory.json"
 SCENES = "ABCDEFGH"
@@ -89,6 +90,19 @@ def place(position):
     return f"{bank + 1}{SCENES[switch]}"
 
 
+def preset_metadata(listing, *, factory):
+    """Keep the listed file identities privately, including read-only files the desk omits."""
+    result = {}
+    folder_fields = ("name", "is_factory", "is_downloads", "is_user_default", "is_plugin", "is_readonly")
+    file_fields = ("index", "key", "name", "date_ms", "version", "is_readonly")
+    for folder in listing.get("presets", []):
+        if user_setlist(folder) or (factory and folder.get("is_factory")):
+            result[folder["key"]] = {field: folder[field] for field in folder_fields if field in folder}
+            result[folder["key"]]["files"] = [{field: row[field] for field in file_fields if field in row}
+                                              for row in folder.get("files", []) if row.get("name") or row.get("key")]
+    return result
+
+
 def _write(path, record):
     path.parent.mkdir(parents=True, exist_ok=True)
     spare = path.with_suffix(".tmp")
@@ -105,15 +119,27 @@ def directory(engine, *, stop=None, factory=False, folder=None, opening=False):
     if stop is not None and stop.is_set():
         raise Stopped("Stopped.")
     device = engine.unit.device
-    listing = ({"presets": list(engine.slots.directory.values())} if opening and engine.slots.directory
-               else device.list_directory())
+    listing = (engine.slots.listing if opening and engine.slots.listing else device.list_directory())
     if not listing or not any(row.get("key") == MY_PRESETS for row in listing.get("presets", [])
                               if user_setlist(row)):
         raise RuntimeError("The Quad Cortex did not list its setlists. The presets read before were kept.")
     rows = entries(listing, factory=factory)
-    _write(Path(folder) / FILE if folder is not None else knowledge.home() / FILE,
-           {"read": datetime.now(timezone.utc).isoformat(), "firmware": getattr(device, "firmware", None),
-            "presets": rows})
+    saving = {}
+    try:
+        key, files = saving_layout(listing)
+        saving = {"folder": key, "files": files}
+    except RuntimeError:
+        pass
+    firmware = getattr(device, "firmware", None)
+    path = Path(folder) / FILE if folder is not None else knowledge.home() / FILE
+    if path.exists() and cached(folder) is None:
+        raise OSError("The preset directory could not be read. It was left alone.")
+    _write(path, {"read": datetime.now(timezone.utc).isoformat(), "firmware": firmware, "presets": rows,
+            "preset_metadata": preset_metadata(listing, factory=factory), "saving": saving})
+    try:
+        assets.remember_listing(listing, firmware, folder=folder, complete=True)
+    except OSError:
+        pass  # Refreshing presets still succeeds when the separate asset cache cannot be updated.
     return rows
 
 
@@ -126,3 +152,26 @@ def cached(folder=None):
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return rows if isinstance(rows, list) else None
+
+
+def cached_slots(folder):
+    """The last complete opening layout, for tentative placements without the unit."""
+    try:
+        saving = json.loads((Path(folder) / FILE).read_text(encoding="utf-8"))["saving"]
+        records = {int(position): (name, locked) for position, (name, locked) in saving["files"].items()}
+        return saving["folder"], records
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def remember_slots(folder, layout):
+    """Update the placement preview in the private directory cache after checking or saving a set."""
+    path = Path(folder) / FILE
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(record.get("presets"), list):
+            return
+        record["saving"] = {"folder": layout[0], "files": layout[1]}
+        _write(path, record)
+    except (OSError, ValueError, AttributeError):
+        pass

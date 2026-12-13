@@ -23,13 +23,14 @@ back when the session ends, or after a crash when the app next starts.
 """
 
 from dataclasses import replace
+from time import monotonic
 
 from qc_mcp import leveling
 
 from lab.sound import catalog
 from lab.sound.chain import INTERNAL, MULTI_OUT, Chain, Row, differences, routed
-from lab.hearing.listen import RoundTripChanged, calibrate, calibration, listen
-from lab.qc import native
+from lab.hearing.listen import RoundTripChanged, calibrate, calibration, check_replay, listen
+from lab.qc import native, trace, versions
 from lab.qc.rig import Rig, held_silent
 from lab.qc.slots import cache_name
 from lab.qc.unit import CEILING_DB, Moved, same_slot
@@ -115,6 +116,7 @@ class Engine:
         self.snapshots = {}                     # digest -> a sound as the unit held it, every value stated
         self.watch_strings = False              # the dry guitar is watched while the guitar plays (`play`)
         self.dry_channel = None                 # the USB channel of the dry guitar, once read
+        self.usb_routing = None                 # the last USB dry/wet value read during sound check
 
     # ---- the session ----
 
@@ -147,7 +149,7 @@ class Engine:
         self.knobs = {"a": {}, "b": {}}
         self.on_unit = None
         both = [chain for chain in (a, b) if chain is not None]
-        if all(fits_two_rows(chain) and not chain.performance_controls for chain in both):
+        if all(fits_two_rows(chain) and not chain.performance_controls and not chain.native_only for chain in both):
             combined = pair(a or Chain(), b or Chain())
             slot, held = self.rig.ready(combined, stop=stop)
             self.shown = ("pair", slot, held)
@@ -164,7 +166,7 @@ class Engine:
 
     # ---- one sound, to play (docs/PLAYING_FIRST.md) ----
 
-    def present(self, side, chain, *, revision=False, stop=None, initial=None, background=False):
+    def present(self, side, chain, *, revision=False, stop=None, initial=None, background=False, requested_at=None):
         """Put the sound on one side on the unit to be played, the quickest way there is, and keep playing what
         was playing. Returns how: "same", "in place", "recall" or "build".
 
@@ -176,6 +178,7 @@ class Engine:
         - Otherwise another sound: the one on the unit is stored into the cache first if it is not there yet
           (`keep`), so that coming back to it is a recall; then the new one's cache slot is recalled, or it is
           built on the build slot and played from there."""
+        started = monotonic()
         if chain != self.sides[side]:
             self.wanted[side] = None
         self.sides[side] = chain
@@ -187,8 +190,8 @@ class Engine:
         if here is not None and here == chain:
             how = "same"
             held = self.unit.read()
-        elif revision and here is not None and (known is not None or _covers(here, chain)) and (
-                not cached or _rebuilt(here, chain) < SMALL_CHANGE):
+        elif (revision and here is not None and not chain.native_only and here.source_grid == chain.source_grid
+              and (known is not None or _covers(here, chain)) and (not cached or _rebuilt(here, chain) < SMALL_CHANGE)):
             how = "in place"
             held = self.unit.read()
             base = known or held_silent(chain)
@@ -232,6 +235,9 @@ class Engine:
             self._keep_scene()
         if self.mode is not None:
             self._play(side, self.mode, None)
+        ready = monotonic()
+        trace.event(self.unit.device, "present", path=how, ready_seconds=round(ready - (requested_at or started), 4),
+                    engine_seconds=round(ready - started, 4), playing=self.mode)
         return how
 
     def _presenting(self):
@@ -606,51 +612,47 @@ class Engine:
 
     # ---- listening, reading, saving ----
 
-    def measure_round_trip(self):
+    def measure_round_trip(self, *, stop=None):
+        check_replay(self.unit, stop)
         self.quiet()
         self.shown = None
-        self.offset = calibrate(self.rig, self.audio, self.slots.folder)
+        self.connected = True
+        try:
+            self.offset = calibrate(self.rig, self.audio, self.slots.folder, stop=stop)
+        finally:
+            self.quiet()
         return self.offset
 
     def hear(self, chain, dry, scene=0, *, stop=None, interrupt=False):
         """What `chain` does to the phrase in `scene`, measured silently. Whatever was playing stops. With
         `interrupt` (the guitar was live), a note played on the dry guitar during a replay ends it (`Played`)."""
-        self.unit.guard()
+        return self._hear(chain, dry, scene, stop=stop, interrupt=interrupt)
+
+    def hear_shaped(self, chain, knobs, dry, scene=0, *, stop=None, interrupt=False):
+        """Listen with Shape applied to the unit's actual values, retaining the sound's own routes."""
+        return self._hear(chain, dry, scene, stop=stop, interrupt=interrupt, knobs=knobs)
+
+    def _hear(self, chain, dry, scene, *, stop, interrupt, knobs=None):
+        check_replay(self.unit, stop)
         channel = self._dry() if interrupt else None
         self.quiet()
         self.shown = None               # the unit is borrowed: A and B must be made ready again, also after a failure
         if self.offset is None:
-            self.measure_round_trip()
-        return self._listen(chain, dry, stop, scene, channel)
-
-    def _listen(self, chain, dry, stop, scene, interrupt=None):
-        """Listen once; when the test click says the USB round trip is no longer what was measured (another buffer
-        size, another driver), measure it again and listen once more."""
-        self.audio.interrupt = interrupt
+            self.measure_round_trip(stop=stop)
+        self.audio.interrupt = channel
         try:
-            return listen(self.rig, self.audio, chain, dry, self.offset, stop=stop, scene=scene)
-        except RoundTripChanged:
-            self.measure_round_trip()
-            return listen(self.rig, self.audio, chain, dry, self.offset, stop=stop, scene=scene)
+            self.connected = True
+            try:
+                return listen(self.rig, self.audio, chain, dry, self.offset, stop=stop, scene=scene, knobs=knobs)
+            except RoundTripChanged:
+                self.measure_round_trip(stop=stop)
+                self.connected = True
+                return listen(self.rig, self.audio, chain, dry, self.offset, stop=stop, scene=scene, knobs=knobs)
+        except Exception:
+            self.quiet()
+            raise
         finally:
             self.audio.interrupt = None
-
-    def hear_shaped(self, chain, knobs, dry, scene=0, *, stop=None, interrupt=False):
-        """What `chain` with its Shape knobs at `knobs` does to the phrase, measured silently, as `hear` does.
-
-        As `save` does, the knobs are applied to the chain as the unit holds it once built, where every value is
-        stated; the shaped chain is then listened to like any other (built once and cached)."""
-        from lab.sound.knobs import apply as with_knobs
-
-        self.unit.guard()
-        channel = self._dry() if interrupt else None
-        self.quiet()
-        self.shown = None
-        if self.offset is None:
-            self.measure_round_trip()
-        slot, held = self.rig.ready(chain, stop=stop)
-        shaped = with_knobs(held, knobs) if knobs else held      # as the desk turns them: every scene moved
-        return self._listen(shaped, dry, stop, scene, channel)
 
     def read(self, slot):
         """The chain and name of a preset saved on the unit."""
@@ -662,59 +664,84 @@ class Engine:
         self.visited = slot                 # the app moved the unit here, so it may move it back on close
         if self.unit.firmware == native.FIRMWARE:
             native.keep(self.slots.folder, self.unit.recalled_preset)
+        versions.remember(self.slots.folder, self.unit, slot, "read")
         return held, self.unit.recalled_name
 
-    def save_slots(self):
-        from lab.qc.slots import CACHE_SLOTS
+    def save_slots(self, rows, group, contiguous, journal_folder, verify_recall=True, *, stop=None):
+        from lab.qc.set_save import checked_plan
 
-        self.slots.refresh()
-        return self.slots.tone_lab, {i: self.slots.held(self.slots.tone_lab_slot(i)) for i in range(min(CACHE_SLOTS))}
+        return checked_plan(self, rows, group, contiguous, journal_folder, verify_recall, stop=stop)
 
-    def save(self, chain, name, knobs=None):
+    def save(self, chain, name, knobs=None, *, operation=None, previous=None, journal_folder=None, stop=None):
         """Write a sound to the next free slot of the Tone Lab setlist, ready to play with the guitar.
 
         `knobs` are the sound's Shape knob positions. They are applied to the chain as the unit holds it once
         built, where every value is stated: a design leaves most values to the unit, and a knob can only move
         a value that is there."""
+        from lab.qc import set_save
+        from lab.qc.unit import Mismatch, Stopped
+
+        if operation:
+            set_save.check_selection(self.unit, previous)
+            if operation.get("input") != self.physical_input:
+                raise Moved("The guitar input changed. Check the set again.")
+            if (operation["name"] != name or operation["chain"] != chain.slot_key()
+                    or operation["knobs"] != (knobs or {})):
+                raise Moved("The chosen sound changed. Check the set again.")
         self.quiet()
         here = self._presenting() and self.present_chain == chain
         self.shown = None
-        target = self.slots.free_for_saving()
+        target = operation["slot"] if operation else self.slots.free_for_saving()
         # Its own routing, from the guitar input to the unit's outputs: a preset spread over several rows whole.
         # Every row's own level and mute are kept as the sound has them.
         playable = chain.with_routes(routed(chain, self.physical_input, MULTI_OUT).routes)
-        self.slots.claim(target, name)
+        if not operation:
+            self.slots.claim_save(target)
         # A stored silent preset already holds every model and its actual defaults.
         # On a miss build just once, without an intermediate write to the cache.
         if here and self.slots.scratch(self.unit.slot):
             self.unit.guard()
-            self.unit.apply(self.bases[self.on_unit])
+            self.unit.apply(self.bases[self.on_unit], stop=stop)
         elif self.slots.cached(chain.slot_key()) is not None:
-            self.rig.ready(chain)
+            self.rig.ready(chain, stop=stop, expected=previous)
         else:
-            self.rig.build(chain, store=False)
+            self.rig.build(chain, store=False, stop=stop, directory_checked=not operation, expected=previous)
         if knobs:
             from lab.sound.knobs import apply as with_knobs
 
             held = self.unit.read()
             playable = with_knobs(held.with_routes(playable.routes), knobs)
-        # Building took a while: the slot must still be empty (or the app's own) before anything is connected.
+        # Preparation can take a while. Check the destination again before connecting a playable input.
         self.slots.refresh()
-        self.slots.claim(target, name)
+        self.slots.claim_save(target)
         self.unit.guard()
         if self.unit.scene() != 0:
             self.unit.select_scene(0)
         self.connected = True
+        expected = None
+
+        def before_write(preset):
+            nonlocal expected
+            self.slots.claim_save(target)
+            if operation:
+                expected = set_save.expect(journal_folder, operation, preset, self.unit.firmware)
+                self.slots.note_visit(target)
+            if stop is not None and stop.is_set():
+                raise Stopped("Save stopped.")
+
         try:
-            self.unit.apply(playable)          # connected as it will be played, and stored so
-            stored = self.unit.store(target, name)
+            self.unit.apply(playable, stop=stop)          # connected as it will be played, and stored so
+            stored = self.unit.store(target, name, before_write=before_write)
+            if operation and set_save.content(self.unit.recalled_preset, self.unit.firmware) != expected:
+                raise Mismatch("The saved preset's complete contents did not match what was prepared.")
         except Exception as error:
-            # The write may have gone through even if reading it back failed: the input is taken off wherever the
-            # unit really is, the new slot included, and the player told what may be there.
+            # A set retry needs the reopened preset clean. A live scratch preset can still be disconnected.
             written = False
             try:
                 written = same_slot(self.unit.position(), target)
-                if written:
+                if written and operation:
+                    self.connected = False      # leave the reopened preset clean for recovery
+                elif written:
                     self.unit.slot = target
             except Exception:  # noqa: BLE001
                 pass
@@ -726,6 +753,9 @@ class Engine:
         # Saved as it will be played, from the guitar input. Left as saved: disconnecting it now would be an edit to
         # the preset just written. The desk makes A and B ready again at once.
         self.connected = False
+        versions.remember(self.slots.folder, self.unit, target, "save")
+        if operation:
+            return target, stored, expected
         return target, stored
 
     def inputs(self, physical_input=None):

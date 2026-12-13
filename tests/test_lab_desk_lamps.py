@@ -54,6 +54,19 @@ class FootswitchTest(DeskCase):
         lamps[other].event_generate("<ButtonRelease-1>")
         self.assertEqual(self.studio.state.scene, other)
 
+    def test_scene_block_switches_take_the_place_needed_by_the_tile_faders(self):
+        self.put("b", Sound("Two scenes", chain(PLEXI, V30).name_scene(1, "Solo"), {"kind": "designed"}))
+        self.desk.edit_scene(self.studio.sound("b"))
+        self.root.update()
+        volume = self.desk.volumes["b"][0]
+        self.assertTrue(volume.winfo_manager())
+        note = next(widget for widget in every(self.desk.scene_editor)
+                    if widget.winfo_class() == "Label" and widget.cget("text") == "Blocks")
+        note.event_generate("<ButtonRelease-1>")
+        self.assertFalse(volume.winfo_manager())
+        self.desk.close_scene_editor()
+        self.assertTrue(volume.winfo_manager())
+
 
 class RecordingLampTest(DeskCase):
     def test_while_a_take_is_recorded_the_dot_is_lit_and_the_strip_fills(self):

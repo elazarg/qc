@@ -6,6 +6,7 @@ import sys as _sys, pathlib as _pathlib; _sys.path.insert(0, str(_pathlib.Path(_
 import isolated  # noqa: E402,F401  (a data folder of its own; no way to the real unit, driver or Codex)
 import hidden_tk  # noqa: E402,F401  (keeps every window off the screen)
 
+from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -14,13 +15,17 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+from qc_mcp import protocol
 
 from lab.hearing.audio import RATE, read_wave
 from lab.hearing.measure import measure
+from lab.qc import assets, rehearsal
+from lab.sound.chain import Chain, Row
+from lab.sound.sounds import Sound
 from lab.tools import soundcheck
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import PLEXI, V30, chain, host, phrase  # noqa: E402
+from support import EngineCase, PLEXI, StudioCase, V30, chain, host, phrase  # noqa: E402
 
 
 class StageCheckTest(unittest.TestCase):
@@ -143,6 +148,126 @@ class OnTheUnitTest(unittest.TestCase):
                 self.assertEqual(len(soundcheck.stage_variants(wet, "frfr")), 3)
             finally:
                 unit.close()
+
+
+class RehearsalTest(EngineCase):
+    def test_the_setup_reports_the_cab_bypass_change_on_the_rows_and_scenes_that_use_it(self):
+        cab = chain(V30).block(0, 0)
+        first = chain(V30)
+        third = Chain((Row(), Row(), replace(first.rows[0], cells=(replace(cab, bypass=(False, True)
+                                                                           + (False,) * 6),))),
+                      ("Verse", "Solo"))
+        ir = assets.Asset("ir", "CIR_abcd", "Cab IR")
+        loader = third.with_block(2, 0, assets.block_for(ir))
+        songs = [("One", first, None), ("Three", third, None), ("Loader", loader, None)]
+        general = protocol.message_class("GeneralSettings", "4.1")()
+        general.global_bypass_cab.SetInParent()
+        original_read = self.device.read_state
+
+        def read(name, **kwargs):
+            return general if name == "GeneralSettings" else original_read(name, **kwargs)
+
+        with patch.object(self.device, "read_state", side_effect=read), patch.object(
+                self.device, "list_directory", wraps=self.device.list_directory) as listing:
+            before = rehearsal.observe(self.engine, songs)
+            self.assertEqual(listing.call_count, 1)
+            self.assertFalse(before["accepted"])
+            self.assertEqual(before["setup"]["global_bypass_cab"], [False] * 4)
+            self.assertIn("global_bypass_ir", before["unknown"])
+            rehearsal.accept(self.slots.folder, before["setup"])
+            general.global_bypass_cab.row3 = True
+            self.device.log.clear()
+            after = rehearsal.observe(self.engine, songs)
+            self.assertEqual(listing.call_count, 2)
+        self.assertEqual(self.device.log, [])
+        self.assertEqual(after["changes"], [{"field": "global_bypass_cab", "row": 3, "before": False,
+                                             "after": True, "places": [{"song": "Three", "scenes": ["Verse"],
+                                                                         "row": 3, "block": 1}]}])
+        self.assertFalse(rehearsal.accepted(self.slots.folder)["global_bypass_cab"][2])
+
+    def test_rehearsal_checks_both_stock_mics_by_key_and_keeps_an_unread_capture_library_unknown(self):
+        alpha, missing = "CIR_ac", "CIR_bc"
+        sound = chain(V30).with_block(0, 0, chain(V30).block(0, 0).set(1, alpha).set(
+            9, (alpha, missing) + (alpha,) * 6))
+        cap = assets.block_for(assets.Asset("capture", "a" * 64, "Cab test", capture_version=2))
+        listing = {"irs": [{"key": assets.IR_ROOT, "files": [{"key": alpha, "name": "Known mic"}]}]}
+        first = rehearsal.review({"input": 1}, None, [("Song", sound, None),
+                                  ("Capture", sound.with_block(0, 0, cap), None)], listing)
+        mic, capture = first["issues"]
+        self.assertEqual((mic["key"], mic["scenes"], mic["row"], mic["block"]), (missing, ["B"], 1, 1))
+        self.assertIn("missing", mic["problem"])
+        self.assertIn("V2 capture", capture["problem"])
+        self.assertIn("availability unknown", capture["problem"])
+
+    def test_a_partial_read_does_not_replace_known_settings_and_an_unreadable_record_stays_intact(self):
+        setup = {"firmware": "4.1.1", "global_bypass_cab": [True, False, False, False]}
+        rehearsal.accept(self.slots.folder, setup)
+        rehearsal.accept(self.slots.folder, {"firmware": "4.1.1"})
+        self.assertEqual(rehearsal.accepted(self.slots.folder), setup)
+        path = self.slots.folder / rehearsal.FILE
+        path.write_text('{"setup":{"global_bypass_cab":[]}}', encoding="utf-8")
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "could not be read"):
+            rehearsal.accept(self.slots.folder, setup)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_a_usb_routing_change_clears_the_dry_channel_and_unavailable_reads_stay_unknown(self):
+        io = protocol.message_class("IOSettings", "4.1")()
+        io.settings.usb_port.dry_wet = 0
+        original_read = self.device.read_state
+
+        def read(name, **kwargs):
+            if name == "IOSettings":
+                return io
+            if name == "GlobalEQ":
+                raise OSError("The unit did not answer")
+            return original_read(name, **kwargs)
+
+        with patch.object(self.device, "read_state", side_effect=read):
+            rehearsal.observe(self.engine, [])
+            self.engine.dry_channel = 1
+            rehearsal.observe(self.engine, [])
+            self.assertEqual(self.engine.dry_channel, 1)
+            io.settings.usb_port.dry_wet = 1
+            with patch.object(self.device, "list_directory", return_value=None):
+                report = rehearsal.observe(self.engine, [])
+        self.assertIsNone(self.engine.dry_channel)
+        self.assertEqual(self.engine.usb_routing, 1)
+        self.assertIn("global_eq", report["unknown"])
+        self.assertIsNone(report["cached"])
+        self.assertIn("directory", report["directory_problem"])
+
+
+class SetupEvidenceTest(StudioCase):
+    def test_only_the_measured_cab_row_loses_evidence_when_its_bypass_changes(self):
+        studio = self.studio
+        first = chain(V30)
+        third = Chain((Row(), Row(), first.rows[0]))
+        other = chain(PLEXI)
+        old = {"firmware": studio.firmware, "calibration": 96, "input": 1, "global_bypass_cab": [False] * 4}
+        studio.ear.note_setup(old)
+        sounds = [Sound(f"Sound {index}", sound, {"kind": "designed"})
+                  for index, sound in enumerate((first, third, other))]
+        for sound in sounds:
+            key, digest, scene = studio.ear.playing_as(sound)
+            sound.heard = {"phrase": key, "digest": digest, "scene": scene,
+                           "measurement_context": studio.ear.measurement_context(sound.chain, scene)}
+            self.assertIs(studio.ear.heard(sound), sound.heard)
+        studio.ear.note_setup({**old, "global_bypass_cab": [False, False, True, False]})
+        self.assertIs(studio.ear.heard(sounds[0]), sounds[0].heard)
+        self.assertIsNone(studio.ear.heard(sounds[1]))
+        self.assertIs(studio.ear.heard(sounds[2]), sounds[2].heard)
+
+    def test_brightness_telemetry_does_not_change_any_measurement_context(self):
+        sound = chain(V30)
+        general = {"screen_brightness": .1, "global_bypass_cab": {"row1": True}}
+
+        def context(values):
+            setup = rehearsal.setup_values({"GeneralSettings": {"value": values}}, firmware="4.1.1", offset=96,
+                                           physical_input=1)
+            return rehearsal.signal_context(setup, sound, 0)
+
+        self.assertEqual(context(general), context({**general, "screen_brightness": .9}))
 
 
 if __name__ == "__main__":

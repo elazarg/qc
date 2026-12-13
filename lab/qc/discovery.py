@@ -92,6 +92,12 @@ def preset_file(path, schema, *, keep_grid=None):
         raise ValueError("The file did not contain a preset grid.")
     chain = from_preset(parsed)
     result = {"schema": schema, "name": parsed.name, "chain": chain.to_record(), "dependencies": dependencies(chain)}
+    if keep_grid is not None:
+        from lab.qc import versions
+
+        version = list(parsed.modified_version)
+        result["version"] = versions.keep(keep_grid, parsed, kind="import", schema=schema, raw=raw,
+                                          firmware=version[-1] if version else None)
     if schema == "4.1":
         from lab.qc.wire_spec import recall_preview
 
@@ -101,6 +107,17 @@ def preset_file(path, schema, *, keep_grid=None):
 
             result["native_grid_kept"] = native.keep(keep_grid, parsed)
     return result
+
+
+def keep_preset_file(path, schema, store):
+    """Keep both the exported file and its editable sound, without selecting either on the unit."""
+    from lab.sound.sounds import Sound
+
+    result = preset_file(path, schema, keep_grid=store.folder)
+    sound = Sound((result["name"] or path.stem)[:32], Chain.from_record(result["chain"]),
+                  {"kind": "imported", "schema": schema, "version": result["version"]}, tags=["snapshot"])
+    store.save(sound)
+    return {**result, "sound": sound.id, "kept": "Sound in History. Preset metadata and external assets stay separate."}
 
 
 def preview_parameter(state, row, column, index, value):
@@ -184,6 +201,7 @@ class Snapshot:
     name: str
     chain: dict
     dependencies: list
+    preset_digest: str = ""
 
     def record(self):
         state = asdict(self)
@@ -201,7 +219,7 @@ def snapshot(device, *, correlated=False):
         raise Stale("The preset changed or did not finish reading. Read it again.")
     chain = from_preset(preset)
     return Snapshot(unit.firmware, getattr(device, "protocol_version", None), *after, preset.name, chain.to_record(),
-                    dependencies(chain))
+                    dependencies(chain), sha256(preset.SerializeToString(deterministic=True)).hexdigest())
 
 
 def diff(before, after):

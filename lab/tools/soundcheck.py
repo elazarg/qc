@@ -27,6 +27,8 @@ from lab.hearing.audio import RATE, db
 from lab.hearing.measure import measure
 from lab.learner import idle as guitar_idle
 from lab.learner.dataset import suggested_setup
+from lab.qc import rehearsal
+from lab.qc.slots import CACHE_SLOTS
 from lab.sound.chain import Block, INTERNAL, SCENES
 from lab.tools.common import (Chips, Tool, button, caption, disclosure, flow, heard_chain, phrase, play, render,
                               said, section)
@@ -172,6 +174,44 @@ def stage_render(engine, chain, dry, scene=None, *, stop=None):
     return render(engine, chain, dry, scene=scene, tail=.5, stop=stop)
 
 
+def check_rehearsal(engine, songs, *, stop=None):
+    return rehearsal.observe(engine, songs, stop=stop)
+
+
+def _location_words(item):
+    scene = ", ".join(item.get("scenes", ()))
+    row, block = item.get("row"), item.get("block")
+    return " · ".join(part for part in (item["song"], f"Scene {scene}" if scene else "",
+                                        f"row {row}, block {block}" if block else "") if part)
+
+
+def _setup_change(found):
+    field = found["field"]
+    label = rehearsal.SETTINGS[field]
+    before, after = found["before"], found["after"]
+    if field in rehearsal.ROW_MASKS:
+        states = {False: "off", True: "on"}
+        return f"{label} on row {found['row']} changed from {states[before]} to {states[after]}."
+    if field == "global_eq":
+        if before.get("bypassed") != after.get("bypassed") and after.get("bypassed") is not None:
+            return "Global EQ is now bypassed." if after["bypassed"] else "Global EQ is now active."
+        return "Global EQ parameters changed."
+    if field == "io":
+        ports = {"in_port": "inputs", "out_port": "outputs", "hp_port": "headphones", "usb_port": "USB",
+                 "xlr1_2_linked": "XLR 1/2 link", "out3_4_linked": "output 3/4 link"}
+        changed = ", ".join(label for key, label in ports.items() if before.get(key) != after.get(key))
+        return f"I/O changed for {changed}."
+    if field == "tempo":
+        return f"Global tempo changed from {before:g} to {after:g} bpm."
+    if field == "scene_block_bypass":
+        words = {"ALWAYS_OVERWRITE": "always overwrite", "NONSTOMP_OVERWRITE": "overwrite non-stomp blocks",
+                 "NEVER_OVERWRITE": "never overwrite"}
+        before, after = words.get(before, before), words.get(after, after)
+    if field == "enable_dynamic_delay_compensation":
+        before, after = ("on" if value else "off" for value in (before, after))
+    return f"{label} changed from {before} to {after}."
+
+
 def _idle_rms(samples):
     return db(float(np.sqrt(np.mean(np.square(samples, dtype=np.float64)))))
 
@@ -243,7 +283,7 @@ class SoundCheckTool(Tool):
     TITLE = "Setup and sound check"
 
     def build(self):
-        self.auditions, self.record = {}, None
+        self.auditions, self.record, self.unit_setup = {}, None, None
         take = section(self.body, "Input and output levels",
                        "Check: play now records six seconds: play your hardest. The dry input is measured as it "
                        "reaches the unit, then played silently through the selected sound. Check the phrase does "
@@ -267,10 +307,11 @@ class SoundCheckTool(Tool):
 
         # The two rarer checks are shown on request.
         unit = disclosure(self.body, "The Quad Cortex",
-                          note="Its firmware, whether the USB round trip was measured, and how much of the Tone Lab "
-                               "setlist's cache is in use.")
+                          note="Checks the open set's sounds and compares the Quad Cortex with the last rehearsal "
+                               "setup you kept. A changed setting can affect a sound. Check the phrase to hear it.")
         button(unit, "Check the Quad Cortex", self.unit_check, quiet=True).pack(anchor="w")
         self.unit_text = said(unit, pady=(6, 0))
+        self.keep_unit = button(unit, "Keep this setup", self.keep_setup, quiet=True)
 
         stage = disclosure(self.body, "Stage EQ",
                            note="The selected sound as it is and with two small EQ moves for what it will be heard "
@@ -398,13 +439,65 @@ class SoundCheckTool(Tool):
         self.say("Quieter copy ready. Play it, or use Save to QC.")
 
     def unit_check(self):
-        def shown(found):
-            lines = [f"CorOS {found['firmware']} · round trip {'measured' if found['calibrated'] else 'not measured'}"
-                     f" · {found['cached']} of {found['cache_slots']} cache slots in use",
-                     "The Tone Lab setlist is there." if found["tone_lab"] else (found["problem"] or "")]
-            self.unit_text.configure(text="\n".join(lines))
+        found = self.studio.sets.current()
+        songs = []
+        for item in found["items"]:
+            sound_id = item.get("sound")
+            try:
+                sound = self.studio.sets.snapshot(sound_id) if sound_id else None
+                chain, problem = (sound.chain, None) if sound else (None, "Choose a sound")
+            except (OSError, ValueError):
+                chain, problem = None, "The chosen sound could not be read"
+            songs.append((item["request"], chain, problem))
+        set_name = found["name"] if songs else ""
+        self.unit_setup = None
+        self.keep_unit.pack_forget()
 
-        self.call("lab.tools.probe.unit_state", done=shown, working="Asking the Quad Cortex…")
+        def shown(report):
+            self.studio.ear.note_setup(report["setup"])
+            self.show_rehearsal(report, set_name)
+
+        self.call("lab.tools.soundcheck.check_rehearsal", songs, done=shown, working="Asking the Quad Cortex…")
+
+    def show_rehearsal(self, report, set_name):
+        setup = report["setup"]
+        cache = "cache usage unknown" if report["cached"] is None else f"{report['cached']} of {len(CACHE_SLOTS)} cache slots in use"
+        lines = [f"CorOS {setup.get('firmware', 'unknown')} · round trip "
+                 f"{'measured' if 'calibration' in setup else 'not measured'} · {cache}"]
+        if report["directory_problem"]:
+            lines.append(report["directory_problem"])
+        if report["accepted_problem"]:
+            lines.append("The kept setup could not be read.")
+        elif not report["accepted"]:
+            lines.append("No rehearsal setup kept yet.")
+        elif not report["changes"]:
+            lines.append("The checked settings match the kept setup.")
+        if report["unknown"]:
+            lines.append("Unknown on this check · " + ", ".join(rehearsal.SETTINGS[key] for key in report["unknown"]))
+        if set_name:
+            lines.append(set_name)
+        for found in report["changes"]:
+            lines.append(_setup_change(found))
+            lines.extend(_location_words(item) for item in found["places"])
+        for item in report["issues"]:
+            lines.append(" · ".join(part for part in (_location_words(item), item.get("model"), item["problem"]) if part))
+        self.unit_text.configure(text="\n".join(lines))
+        if not report["accepted_problem"] and report["can_accept"]:
+            self.unit_setup = report, set_name
+            self.keep_unit.pack(anchor="w", pady=(4, 0))
+
+    def keep_setup(self):
+        if self.unit_setup is None:
+            return
+        report, set_name = self.unit_setup
+        try:
+            rehearsal.accept(self.folder, report["setup"])
+        except (OSError, ValueError):
+            self.fault("Could not keep the rehearsal setup. Check the Tone Lab data folder and try again.")
+            return
+        self.unit_setup = None
+        self.keep_unit.pack_forget()
+        self.show_rehearsal({**report, "accepted": True, "changes": [], "can_accept": False}, set_name)
 
     def stage(self):
         sound = self.selected()

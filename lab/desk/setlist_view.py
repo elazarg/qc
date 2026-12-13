@@ -53,18 +53,27 @@ class SetlistView:
 
         bottom = tk.Frame(self.frame, bg=DARK)
         bottom.pack(side="bottom", fill="x", pady=(8, 0))
-        self.save = tk.Button(bottom, text="Save the set to QC", command=self.sets.save_set, relief="flat",
+        self.save = tk.Button(bottom, text="Save the set to QC", command=self.save_pressed, relief="flat",
                               borderwidth=0, padx=12, pady=5, cursor="hand2", font=(FONT, 10, "bold"), bg=TILE,
                               fg=INK, activebackground=RULE, activeforeground=INK, highlightthickness=1,
                               highlightbackground=RULE, disabledforeground=DIM)
         self.save.pack(side="right")
         named(self.save, self.save_words)
-        self.level = tk.Button(bottom, text="Match levels", command=self.sets.match_levels, relief="flat",
+        self.secondary = tk.Frame(bottom, bg=DARK)
+        self.secondary.pack(side="right", padx=(0, 6))
+        self.level = tk.Button(self.secondary, text="Match levels", command=self.sets.match_levels, relief="flat",
                                borderwidth=0, padx=12, pady=5, cursor="hand2", font=(FONT, 10, "bold"), bg=TILE,
                                fg=INK, activebackground=RULE, activeforeground=INK, highlightthickness=1,
                                highlightbackground=RULE, disabledforeground=DIM)
-        self.level.pack(side="right", padx=(0, 6))
+        self.level.pack(side="right")
         named(self.level, self.level_words)
+        self.placement = tk.Button(self.secondary, text="In order", command=self.sets.toggle_placement, relief="flat",
+                                   borderwidth=0, padx=5, pady=5, cursor="hand2", font=(FONT, 9), bg=DARK,
+                                   fg=SOFT, activebackground=RULE, activeforeground=INK, disabledforeground=DIM)
+        self.placement.pack(side="left", padx=(0, 6))
+        named(self.placement, self.placement_words)
+        self.costs = None, None
+        self.verifying = False
         bottom.bind("<Configure>", self.fit_actions)
         adding = tk.Frame(self.frame, bg=mix(TILE, DARK, .5), highlightthickness=1, highlightbackground=RULE)
         adding.pack(side="bottom", fill="x", pady=(8, 0))
@@ -94,14 +103,15 @@ class SetlistView:
         if y < top or y + h > top + height:
             self.view.yview_moveto(y / max(1, self.holder.winfo_height()))
 
-    def fit_actions(self, event):
-        stacked = event.width < self.save.winfo_reqwidth() + self.level.winfo_reqwidth() + 6
+    def fit_actions(self, event=None):
+        width = event.width if event else self.save.master.winfo_width()
+        stacked = width < self.save.winfo_reqwidth() + self.secondary.winfo_reqwidth() + 6
         if stacked == self.stacked:
             return
         self.stacked = stacked
         self.save.pack_configure(side="bottom" if stacked else "right", fill="x" if stacked else "none")
-        self.level.pack_configure(side="bottom" if stacked else "right", fill="x" if stacked else "none",
-                                  padx=0 if stacked else (0, 6), pady=(0, 3) if stacked else 0)
+        self.secondary.pack_configure(side="bottom" if stacked else "right", fill="x" if stacked else "none",
+                                      padx=0 if stacked else (0, 6), pady=(0, 3) if stacked else 0)
 
     # ---- drawing ----
 
@@ -111,16 +121,20 @@ class SetlistView:
         on_show = studio.sound(studio.state.side)
         if self.pressed is not None:
             return
+        placements, *costs = sets.layout()
         rows = [(item["request"], item.get("round"), item.get("sound"), sets.status(item, i), sets.is_ready(item),
                  studio.store.revisions.get(item.get("sound")), sets.chosen == i,
-                 on_show and on_show.id if sets.chosen == i else None)
+                 on_show and on_show.id if sets.chosen == i else None, placements.get(i + 1))
                 for i, item in enumerate(found["items"])]
         busy = sets.saving is not None or "set levels" in studio.doing
         matched = sets.matched()
-        key = (found["name"], tuple(sets.names()), rows, busy, matched, studio.phrase is not None)
+        recovery = sets.interrupted()
+        key = (found["name"], tuple(sets.names()), rows, busy, matched, studio.phrase is not None, sets.contiguous,
+               sets.fresh, costs, recovery, sets.verify_needed)
         if key == self.key:
             return
         self.key = key
+        self.costs = costs
         if self.name.get() != found["name"] and self.frame.focus_get() is not self.name:
             self.name.delete(0, "end")
             self.name.insert(0, found["name"])
@@ -139,7 +153,7 @@ class SetlistView:
                 if self.row_keys[index] == key:
                     continue
                 self.rows[index].destroy()
-            row = self.line(index, found["items"][index], on_show)
+            row = self.line(index, found["items"][index], on_show, placements.get(index + 1))
             self.rows[index:index + 1] = [row]
             wheel(self.view, row)
         if sets.chosen != self.last_chosen:
@@ -147,11 +161,17 @@ class SetlistView:
             self.view.after_idle(self.show_chosen)
         self.row_keys = rows
         count = sum(bool(item.get("sound")) for item in found["items"])
-        self.save.configure(state="normal" if count and not busy else "disabled")
+        self.verifying = sets.verify_needed or recovery or any(keep for _, keep, _ in placements.values())
+        self.save.configure(text="Verify and save" if self.verifying else "Save the set to QC",
+                            state="normal" if (count or recovery) and not busy else "disabled")
+        layout = "Fresh consecutive" if sets.fresh else "Consecutive" if sets.contiguous else "In order"
+        self.placement.configure(text=layout,
+                                 state="normal" if count and not busy else "disabled")
+        self.view.after_idle(self.fit_actions)
         can_match = count >= 2 and studio.phrase is not None and not matched and not busy
         self.level.configure(state="normal" if can_match else "disabled")
 
-    def line(self, index, item, on_show):
+    def line(self, index, item, on_show, placement):
         sets = self.sets
         chosen = sets.chosen == index
         bg = mix(SIDE["b"], DARK, .14) if chosen else DARK
@@ -178,9 +198,11 @@ class SetlistView:
         sound = sets.sound_name(item)
         if sound:
             # The sound, and its parts as the footswitches will hold them.
-            under = tk.Label(words, text=sound, bg=bg,
+            beneath = tk.Frame(words, bg=bg)
+            beneath.pack(fill="x")
+            under = tk.Label(beneath, text=sound, bg=bg,
                              fg=SUBTLE, font=(FONT, 9), anchor="w", justify="left", wraplength=260)
-            under.pack(fill="x")
+            under.pack(side="left", fill="x", expand=True)
             scenes = sets.parts(item)
             if scenes:
                 named(under, " · ".join(scenes))
@@ -196,12 +218,24 @@ class SetlistView:
             check.pack(side="right", anchor="n")
             check.bind("<ButtonRelease-1>", lambda _: sets.use(index))
             named(check, "The sound for this song" if used else "Make the sound on show this song's")
+        if placement:
+            bank, keep, conflict = placement
+            text = f"{bank} !".strip() if conflict else f"{bank} · {'Check' if keep else 'Save'}"
+            slot = tk.Label(beneath if sound else row, text=text, bg=bg, fg=FAULT if conflict else SUBTLE,
+                            font=(FONT, 9), padx=4)
+            if sound:
+                slot.pack(side="right", before=under)
+            else:
+                slot.pack(side="right", anchor="n")
+            named(slot, conflict or ("Reopen this preset and verify its contents" if keep else "Save to this free switch"))
         words.pack(side="left", fill="x", expand=True)
 
         def fit(event):
             title.configure(wraplength=max(1, event.width - 4))
             if sound:
-                under.configure(wraplength=max(1, event.width - 4))
+                if placement:
+                    slot.configure(text=text if conflict or event.width >= 150 else bank)
+                under.configure(wraplength=max(1, event.width - (slot.winfo_reqwidth() if placement else 0) - 4))
 
         words.bind("<Configure>", fit)
         for part in parts:
@@ -229,11 +263,25 @@ class SetlistView:
             return "Measuring the songs’ levels…"
         if self.sets.saving is not None:
             return "Saving the set…"
-        if not any(item.get("sound") for item in self.sets.current()["items"]):
+        if not self.sets.interrupted() and not any(item.get("sound") for item in self.sets.current()["items"]):
             return "Choose a sound for a song first (✓ on its line)"
-        return "Each song's sound to the Tone Lab setlist, in this order, numbered"
+        return ("Save the numbered songs in the shown order. Checking saved presets recalls them and may sound "
+                "or send MIDI. Mute your monitors and disconnect MIDI gear before checking.")
+
+    def placement_words(self):
+        if self.sets.saving is not None:
+            return "Saving the set…"
+        ordered, consecutive = self.costs
+        if ordered is None and consecutive is None:
+            return "Switch between ordered slots and consecutive switches. The unit checks available space on Save."
+        first = f"In order {ordered} new" if ordered is not None else "In order unavailable"
+        second = f"Consecutive {consecutive} new" if consecutive is not None else "Consecutive unavailable"
+        return f"{first} · {second}. Click to switch. Earlier presets are kept."
 
     # ---- what is done here ----
+
+    def save_pressed(self):
+        self.sets.save_set(verify_recall=self.verifying)
 
     def press(self, index, event):
         self.pressed = (index, event.y_root)

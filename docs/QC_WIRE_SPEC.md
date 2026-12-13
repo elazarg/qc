@@ -162,11 +162,13 @@ The second load took **1.39 seconds** including checking the build preset, disco
 
 ### How the desk uses it
 
-`qc-api preset-file` previews a 4.1 message offline. [Wire tests](../tests/test_lab_wire_spec.py) compare the decoded protobuf to the complete source. With `--keep`, the supported chain enters History. [Native grid storage](../lab/qc/native.py) keeps eligible grid fields privately under `grids/`, keyed by the exact chain including labels, routes and levels. The engine can also keep a grid from the confirmed read of an existing preset. A damaged local file is left intact.
+`qc-api preset-file` previews a 4.1 message offline. [Wire tests](../tests/test_lab_wire_spec.py) compare the decoded protobuf to the complete source. With `--keep` or **Sounds → Presets → Import .pb**, the editable sound enters History. [Version storage](../lab/qc/versions.py) keeps the original bytes privately under `preset-versions/`. Reads and verified saves keep serialized copies of the device reply. These sources can contain MIDI, metadata and unknown fields. The engine never submits the archive as a whole to the unit.
+
+[Native grid storage](../lab/qc/native.py) keeps eligible fields separately under `grids/`. Its [identity](../lab/sound/grid.py) combines the editable rows, routes and scene labels with a digest of the retained source. A change to `combined_splitter` can matter even if `splitter` is unchanged. The cache checks the firmware and fingerprint of the actual stored grid on recall. A damaged local file is left intact.
 
 The desk checks the on-unit cache first. Direct loading through the [guarded unit](../lab/qc/unit.py) requires firmware 4.1.1, an existing named build slot and a complete compatible grid. A matching imported grid takes priority over generating a new one. It uses the build preset's identity, strips imported MIDI and file metadata, and keeps the build preset's tempo. It checks every stored output level, disconnects all inputs before replacement, and uploads with the inputs still disconnected. The loader requires a matching acknowledgement and a fresh request-matched read of the entire expected preset. An uncertain update stops the job before routing or saving.
 
-The ordinary builder handles other versions, partial grids, plug-ins, external IRs and captures, and blocks such as loopers or FX returns. An import does not install dependencies or unpack a backup. [Simulator tests](../tests/test_lab_native.py) cover the import, silent load, separate save, selection changes and failed verification.
+The ordinary builder can handle other supported sounds, including some partial grids and external assets. An active split with additional controls or a side chain can require the original grid. Tone Lab refuses a projected rebuild that would lose those controls. An import does not install dependencies or unpack a backup. [Simulator tests](../tests/test_lab_native.py) cover the import, silent load, separate save, selection changes and failed verification.
 
 ### Generating a preset from a design
 

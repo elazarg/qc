@@ -12,12 +12,15 @@ the sound without them, Undo) and the desk saves and plays:
   actually wrote, whatever the desk believes.
 """
 
+from datetime import datetime
 import tkinter as tk
 
 from lab.sound import knobs
+from lab.sound.chain import Chain
 from lab.sound.sounds import describe
+from lab.qc import versions
 from lab.desk.theme import SUBTLE
-from lab.tools.common import WIDTH, Tool, button, disclosure, label, said, section, stated
+from lab.tools.common import WIDTH, Tool, button, disclosure, label, listbox, said, section, sized, stated
 
 
 def lineage(store, sound):
@@ -87,22 +90,32 @@ class ControlsTool(Tool):
 
     def build(self):
         self.drawn = None               # what the tool was last drawn from
-        versions = section(self.body, "Versions", "The sounds the selected one was made from and the ones made "
+        revision = section(self.body, "Versions", "The sounds the selected one was made from and the ones made "
                                                   "from it, oldest first. Older and Newer put that version on the "
                                                   "selected side.")
-        self.name = label(versions, size=10, bold=True, wrap=WIDTH)
+        self.name = label(revision, size=10, bold=True, wrap=WIDTH)
         self.name.pack(fill="x")
-        row = tk.Frame(versions, bg=versions["bg"])
+        row = tk.Frame(revision, bg=revision["bg"])
         row.pack(fill="x", pady=(4, 0))
         self.older = button(row, "Older", lambda: self.step(-1), quiet=True)
         self.older.pack(side="left")
         self.newer = button(row, "Newer", lambda: self.step(1), quiet=True)
         self.newer.pack(side="left", padx=4)
-        self.version = said(versions, pady=(6, 0))
-        self.why = disclosure(versions, "Why it was made this way")
+        self.version = said(revision, pady=(6, 0))
+        self.why = disclosure(revision, "Why it was made this way")
         self.why_text = said(self.why, color=SUBTLE, pady=0)
-        self.moves = disclosure(versions, "What each knob moves here")
+        self.moves = disclosure(revision, "What each knob moves here")
         self.moves_text = said(self.moves, color=SUBTLE, pady=0)
+        self.archives = disclosure(revision, "Local preset versions", on_open=self.list_archives,
+                                   note="Compare a local copy with the selected "
+                                   "sound. Put it on B to hear it, then use the usual Save to QC for a new slot.")
+        self.archive_rows = []
+        self.archive_box = listbox(self.archives, height=5)
+        self.archive_box.pack(fill="x")
+        self.archive_box.bind("<<ListboxSelect>>", lambda _: self.describe_archive())
+        self.archive_text = said(self.archives, pady=(4, 6))
+        self.archive_put = button(self.archives, "Put on B", self.put_archive, quiet=True)
+        self.archive_put.pack(anchor="w")
 
         unit = section(self.body, "What the Quad Cortex holds",
                        "The chain on the unit now, read back from it: what plays, whatever the desk shows.")
@@ -115,6 +128,8 @@ class ControlsTool(Tool):
     def shown(self):
         super().shown()
         self.refresh()
+        if self.archives.winfo_manager():
+            self.list_archives()
 
     def sound(self):
         return self.studio.sound(self.studio.state.side)
@@ -124,11 +139,13 @@ class ControlsTool(Tool):
             return
         sound = self.sound()
         # The desk's state changes often (its working line); the tool is drawn again only when what it shows does.
-        drawn = (self.studio.state.side, sound.id if sound else None,
+        drawn = (self.studio.state.side, sound.id if sound else None, self.studio.state.blind,
                  tuple(sorted((sound.knobs if sound else {}).items())))
         if drawn == self.drawn and not force:
             return
         self.drawn = drawn
+        if self.archives.winfo_manager():
+            self.describe_archive()
         self.name.configure(text=f"{self.studio.state.side.upper()} · {sound.name}" if sound else
                             "Nothing on the selected side.")
         if sound is None:
@@ -159,6 +176,62 @@ class ControlsTool(Tool):
         if 0 <= place < len(line):
             self.studio.put(self.studio.state.side, line[place])
             self.refresh()
+
+    def list_archives(self):
+        key = self.chosen_archive()
+        self.archive_rows = versions.listed(self.studio.folder)
+        self.archive_box.delete(0, "end")
+        for index, record in enumerate(self.archive_rows):
+            try:
+                at = datetime.fromisoformat(record["at"]).astimezone().strftime("%Y-%m-%d %H:%M")
+            except ValueError:
+                at = "Date unknown"
+            source = {"save": "Saved", "read": "Read", "import": "Imported"}.get(str(record["kind"]), "Local copy")
+            self.archive_box.insert("end", f"{record['name']} · {source} {at}")
+            if key and key["key"] == record["key"]:
+                self.archive_box.selection_set(index)
+        sized(self.archive_box, 5)
+        self.describe_archive()
+
+    def chosen_archive(self):
+        chosen = self.archive_box.curselection()
+        return self.archive_rows[chosen[0]] if chosen else None
+
+    def describe_archive(self):
+        record = self.chosen_archive()
+        needs_source = record and record["chain"].get("native_only") and not self.studio.host.simulated
+        enabled = record and not self.studio.state.blind and not needs_source
+        self.archive_put.configure(state="normal" if enabled else "disabled")
+        if record is None:
+            self.archive_text.configure(text="" if self.archive_rows else "No local preset versions yet.")
+            return
+        if self.studio.state.blind:
+            self.archive_text.configure(text="End blind comparison to compare with a local preset version.")
+            return
+        sound = self.sound()
+        changes = []
+        if sound:
+            try:
+                changes = versions.changes(Chain.from_record(record["chain"]), sound.chain)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                changes = ["The local comparison could not be read."]
+            changes = [f"{record['name']} → {sound.name}", *(changes or ["Represented controls match."])]
+        if needs_source:
+            changes.append("This version has controls Tone Lab cannot reproduce. Open it in Cortex Control.")
+        if record["omitted"]:
+            changes.append("Kept only in the source · " + ", ".join(map(str, record["omitted"])))
+        for item in record["dependencies"]:
+            try:
+                asset = item.get("name") or item["key"]
+                changes.append(f"Row {item['row'] + 1}, block {item['column'] + 1} · {item['kind'].upper()} {asset}")
+            except (KeyError, TypeError, AttributeError):
+                changes.append("A dependency could not be read.")
+        self.archive_text.configure(text="\n".join(changes))
+
+    def put_archive(self):
+        record = self.chosen_archive()
+        if record:
+            self.studio.audition_version(record["key"])
 
     # the unit
 

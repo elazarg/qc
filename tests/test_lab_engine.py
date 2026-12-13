@@ -2,6 +2,7 @@
 
 import sys as _sys, pathlib as _pathlib; _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
 import isolated  # noqa: E402,F401  (a data folder of its own; no way to the real unit, driver or Codex)
+from dataclasses import replace  # noqa: E402
 from pathlib import Path  # noqa: E402
 from tempfile import TemporaryDirectory  # noqa: E402
 import unittest  # noqa: E402
@@ -177,6 +178,42 @@ class EngineTest(unittest.TestCase):
         self.assertIsNone(self.engine.shown)
         self.engine.close()
         self.assertEqual(self.unit.position()["position"], 5)
+
+    def test_neutral_shape_keeps_both_input_rows_and_uses_the_existing_cache_slot(self):
+        self.engine.offset = SimAudio.LATENCY
+        dry = note(1., .05)
+        row = sound(PLEXI, V30).rows[0]
+        design = Chain((row, Row(), replace(row, inlet=2)))
+        plain = self.engine.hear(design, dry)
+        routes, keys = self.routes(), self.slots.cache_keys
+        self.assertEqual(routes, [(12, 14), (0, 0), (12, 14), (0, 0)])
+        self.device.log.clear()
+        neutral = self.engine.hear_shaped(design, {}, dry)
+        self.assertEqual(self.routes(), routes)
+        self.assertEqual(neutral.to_record(), plain.to_record())
+        self.assertEqual(self.slots.cache_keys, keys)
+        self.assertEqual([call for call, _ in self.device.log].count("recall"), 1)
+        self.assertFalse(any(call in ("save", "add") for call, _ in self.device.log))
+
+    def test_shaped_replay_keeps_internal_links_the_scene_and_its_muted_row(self):
+        from lab.sound.knobs import apply
+
+        self.engine.offset = SimAudio.LATENCY
+        dry, knobs = note(1., .05), {"drive": .8}
+        row = sound(PLEXI, V30).rows[0]
+        muted = replace(row, output={catalog.LANE_MUTE: (0., 1.) + (0.,) * 6})
+        design = Chain((replace(row, outlet=16), replace(row, inlet=16), muted, replace(row, inlet=2)))
+        plain = self.engine.hear(design, dry, scene=1)
+        routes = self.routes()
+        self.assertEqual(routes, [(12, 16), (16, 14), (12, 14), (12, 14)])
+        stated = self.unit.read().with_routes(design.routes)
+        shaped = self.engine.hear_shaped(design, knobs, dry, scene=1)
+        self.assertEqual(self.routes(), routes)
+        self.assertEqual(self.unit.scene(), 1)
+        self.assertEqual(dict(self.unit.read().rows[2].output)[catalog.LANE_MUTE][1], 1.)
+        self.assertGreater(shaped.probe["distortion_db"], plain.probe["distortion_db"] + 1.)
+        separate = self.engine.hear(apply(stated, knobs), dry, scene=1)
+        self.assertEqual(shaped.to_record(), separate.to_record())
 
     def test_a_saved_design_keeps_its_knob_moves_on_values_it_left_to_the_unit(self):
         design = sound(PLEXI, V30)                       # states no GAIN

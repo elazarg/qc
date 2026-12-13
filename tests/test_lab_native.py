@@ -8,14 +8,14 @@ from unittest import mock
 from qc_mcp.transport import QCError
 
 from lab import cli
-from lab.qc import native
+from lab.qc import discovery, native
 from lab.qc.device import Device
 from lab.qc.rig import held_silent
 from lab.qc.sim import MY_PRESETS
 from lab.qc.slots import BUILD, BUILD_NAME, NotOurs
-from lab.qc.unit import Mismatch, Moved, Stopped
+from lab.qc.unit import Mismatch, Moved, Refused, Stopped
 from lab.sound import catalog
-from lab.sound.chain import from_preset
+from lab.sound.chain import Chain, from_preset
 from lab.sound.sounds import Store
 from support import EngineCase
 
@@ -90,6 +90,82 @@ class NativeGridTest(EngineCase):
         self.assertEqual(self.writes(), ["recall"])
         self.assertEqual(self.device.slots[MY_PRESETS, 12], self.preset)
         self.engine.close()
+
+    def test_distinct_native_controls_survive_storage_and_never_share_a_cache_or_reading(self):
+        lane = self.preset.chains[0]
+        lane.split_control_points[0].split = 0
+        lane.split_control_points[0].mix = 4
+        lane.combined_splitter.add().params.add().param_values.add().float_value = .4
+        other = deepcopy(self.preset)
+        other.chains[0].combined_splitter[0].params[0].param_values[0].float_value = .55
+        first, second = map(from_preset, (self.preset, other))
+        self.assertEqual(first.rows, second.rows)
+        self.assertNotEqual(first.slot_key(), second.slot_key())
+        self.assertNotEqual(first.audio_key(), second.audio_key())
+        self.assertNotEqual(first.digest(), second.digest())
+        self.assertEqual(second, Chain.from_record(second.to_record()))
+        for grid in (self.preset, other):
+            self.assertTrue(native.keep(self.folder, grid))
+        for chain, grid in ((second, other), (first, self.preset)):
+            self.assertEqual(native.read(self.folder, chain.slot_key()).chains, grid.chains)
+        with mock.patch.object(self.device, "get_current_preset", side_effect=[self.preset, other]):
+            a, b = [discovery.snapshot(self.device).record() for _ in range(2)]
+        self.assertNotEqual(a["revision"], b["revision"])
+        self.engine.present("a", first)
+        self.engine.present("a", second, revision=True)
+        self.assertEqual(self.writes().count("update_working_preset"), 2)
+        self.assertEqual(self.device.working.chains[0].combined_splitter, other.chains[0].combined_splitter)
+
+    def test_sidechains_still_distinguish_partial_grid_reads_without_layout_codes(self):
+        left = deepcopy(self.original)
+        right = deepcopy(left)
+        left.chains[0].models[0].sidechain_sink_flag = True
+        right.chains[0].models[0].sidechain_source_flag = True
+        first, second = from_preset(left), from_preset(right)
+        self.assertEqual(first.rows, second.rows)
+        self.assertTrue(first.native_only and second.native_only)
+        self.assertNotEqual(first.audio_key(), second.audio_key())
+        self.assertNotEqual(first.digest(), second.digest())
+        self.assertNotEqual(first.slot_key(), second.slot_key())
+
+    def test_an_active_combined_splitter_cannot_silently_fall_back_to_an_ordinary_build(self):
+        lane = self.preset.chains[0]
+        lane.split_control_points[0].split = 0
+        lane.split_control_points[0].mix = 4
+        lane.combined_splitter.add().params.add().param_values.add().float_value = .4
+        chain = from_preset(self.preset)
+        self.assertTrue(chain.native_only)
+        self.assertEqual(Chain.from_record(chain.to_record()), chain)
+        with self.assertRaisesRegex(Refused, "original grid"):
+            self.engine.rig.build(chain)
+        self.assertEqual(self.device.log, [])
+        self.assertTrue(native.keep(self.folder, self.preset))
+        self.assertEqual(self.engine.show(chain, None), "recall")
+        self.assertIn("update_working_preset", self.writes())
+        self.assertTrue(self.device.working.chains[0].combined_splitter)
+
+    def test_a_cache_entry_with_different_invisible_controls_is_left_alone(self):
+        self.assertTrue(native.keep(self.folder, self.preset))
+        slot, _ = self.engine.rig.ready(self.chain)
+        old = self.device.slots[slot["folder_key"], slot["position"]]
+        old.chains[0].input_control.add().hash = 1234
+        new_slot, _ = self.engine.rig.ready(self.chain)
+        self.assertFalse(self.engine.rig.recalled)
+        self.assertNotEqual(new_slot, slot)
+        self.assertEqual(self.device.slots[slot["folder_key"], slot["position"]], old)
+        self.assertFalse(self.device.working.chains[0].input_control)
+
+    def test_a_saved_grid_that_lost_a_hidden_control_is_not_verified(self):
+        self.assertTrue(native.keep(self.folder, self.preset))
+        write = self.device.write_preset_file
+
+        def altered(folder, position, name):
+            write(folder, position, name)
+            self.device.slots[folder, position].chains[0].input_control.add().hash = 1234
+
+        with mock.patch.object(self.device, "write_preset_file", altered), \
+                self.assertRaisesRegex(RuntimeError, "native grid changed"):
+            self.engine.save(self.chain, "Rehearsal")
 
     def test_edited_sound_other_firmware_and_empty_build_slot_use_ordinary_writes(self):
         self.assertTrue(native.keep(self.folder, self.preset))

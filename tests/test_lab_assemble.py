@@ -89,6 +89,15 @@ class AssemblyTest(EngineCase):
         self.assertNotIn("add", self.writes())
         self.assertAlmostEqual(dict(self.unit.read().rows[0].output)[0][1], .4)
 
+    def test_build_diagnostics_explain_a_missing_layout_and_show_when_its_record_is_reused(self):
+        with mock.patch("lab.qc.trace.event") as event:
+            self.rig.build(design(), store=False)
+            self.rig.build(design(), store=False)
+        self.assertEqual(event.call_args_list, [
+            mock.call(self.device, "build", path="generated after placement", reasons=["row layout unavailable"]),
+            mock.call(self.device, "build", path="generated", reasons=[]),
+        ])
+
     def test_a_damaged_default_is_ignored_without_replacing_the_file(self):
         self.rig.build(design(), store=False)
         path = next(self.folder.rglob("*.model"))

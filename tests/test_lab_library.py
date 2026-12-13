@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lab.qc import library
+from lab.qc import assets, library
 from lab.qc.host import Host
 from lab.qc.sim import FACTORY, MY_PRESETS, TONE_LAB, SimUnit
 from lab.qc.slots import CACHE_SLOTS
@@ -113,6 +113,51 @@ class DirectoryTest(unittest.TestCase):
         self.assertEqual(library.cached(self.folder), rows)
         record = json.loads((self.folder / library.FILE).read_text(encoding="utf-8"))
         self.assertEqual(record["firmware"], "4.1.1")
+
+    def test_one_directory_read_keeps_assets_and_private_preset_metadata(self):
+        sim = SimUnit()
+        sim.save_slot(MY_PRESETS, 2, "Crunch", [(PLEXI, {})])
+        listing = sim.list_directory()
+        preset = next(row for row in listing["presets"] if row["key"] == MY_PRESETS)["files"][2]
+        preset.update(date_ms=1734000, is_readonly=False, version="4.1.1")
+        with patch.object(sim, "list_directory", return_value=listing) as read:
+            public = library.directory(engine_on(sim), folder=self.folder)
+        read.assert_called_once_with()
+        self.assertEqual(public, [{"slot": {"folder_key": MY_PRESETS, "position": 2, "is_factory": False},
+                                   "name": "Crunch", "setlist": "My Presets"}])
+        self.assertEqual(assets.cached(self.folder), assets.from_listing(listing))
+        record = json.loads((self.folder / library.FILE).read_text(encoding="utf-8"))
+        self.assertEqual(record["preset_metadata"][MY_PRESETS]["files"], [preset])
+
+    def test_a_preset_refresh_missing_an_asset_root_keeps_the_previous_assets(self):
+        sim = SimUnit()
+        library.directory(engine_on(sim), folder=self.folder)
+        path = self.folder / assets.FILE
+        previous = path.read_bytes()
+        sim.save_slot(MY_PRESETS, 2, "Crunch", [(PLEXI, {})])
+        listing = sim.list_directory()
+        listing["captures"] = [entry for entry in listing["captures"] if entry["key"] != assets.CAPTURE_ROOT]
+        with patch.object(sim, "list_directory", return_value=listing) as read:
+            self.assertEqual(library.directory(engine_on(sim), folder=self.folder)[0]["name"], "Crunch")
+        read.assert_called_once_with()
+        self.assertEqual(path.read_bytes(), previous)
+        with patch.object(sim, "list_directory", return_value=listing) as read:
+            refreshed = assets.listing(engine_on(sim), folder=self.folder)
+        read.assert_called_once_with()
+        self.assertEqual(refreshed, [item.to_record() for item in assets.from_listing(listing)])
+
+    def test_a_shared_read_preserves_an_unreadable_asset_file(self):
+        path = self.folder / assets.FILE
+        path.write_text("{incomplete", encoding="utf-8")
+        self.assertEqual(library.directory(engine_on(SimUnit()), folder=self.folder), [])
+        self.assertEqual(path.read_text(encoding="utf-8"), "{incomplete")
+
+    def test_an_unreadable_preset_cache_is_left_alone_when_the_directory_is_read(self):
+        path = self.folder / library.FILE
+        path.write_text("{incomplete", encoding="utf-8")
+        with self.assertRaisesRegex(OSError, "left alone"):
+            library.directory(engine_on(SimUnit()), folder=self.folder)
+        self.assertEqual(path.read_text(encoding="utf-8"), "{incomplete")
 
     def test_the_app_home_is_the_default_place(self):
         with patch.dict(os.environ, {"TONE_LAB_HOME": str(self.folder)}):

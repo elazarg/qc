@@ -216,11 +216,11 @@ class SetLevelsTest(StudioCase):
         writes = []
         save = Engine.save
 
-        def interrupted(engine, chain, name, knobs):
+        def interrupted(engine, chain, name, knobs, **options):
             writes.append(name)
             if len(writes) == 2:
                 raise RuntimeError("Interrupted")
-            return save(engine, chain, name, knobs)
+            return save(engine, chain, name, knobs, **options)
 
         with patch.object(Engine, "save", interrupted):
             sets.save_set()
@@ -317,6 +317,112 @@ class SetReadyTest(StudioCase):
         self.assertFalse(self.studio.sets.ready)
 
 
+class SetSaveTest(StudioCase):
+    def setUp(self):
+        from unittest.mock import patch
+        from lab.qc import sim
+
+        self.device = sim.SimUnit()
+        with patch.object(sim, "SimUnit", return_value=self.device):
+            super().setUp()
+        self.sets = self.studio.sets
+
+    def choose(self, *models):
+        items = self.sets.current()["items"]
+        for number, model in enumerate(models, 1):
+            sound = Sound(f"Song {number}", chain(model, V30), {"kind": "designed"})
+            self.studio.store.save(sound)
+            items.append({"request": sound.name, "sound": sound.id})
+        self.sets.keep()
+        return items
+
+    def save(self):
+        self.device.log.clear()
+        self.sets.save_set()
+        self.settle()
+        return [args for operation, args in self.device.log if operation == "save"]
+
+    def test_repeating_a_set_verifies_every_preset_and_restores_the_player_scene_without_writing(self):
+        items = self.choose(PLEXI, HIWATT, PLEXI)
+        position = self.device.position.copy()
+        self.device.scene = 4
+        self.assertEqual(len(self.save()), 3)
+        self.assertEqual(self.device.position, position)
+        self.assertEqual(self.device.scene, 4)
+        targets = [(item["receipt"]["slot"]["folder_key"], item["receipt"]["slot"]["position"]) for item in items]
+        self.assertEqual(self.save(), [])
+        self.assertEqual([args for name, args in self.device.log if name == "recall"][:-1], targets)
+        self.assertEqual(self.device.position, position)
+        self.assertEqual(self.device.scene, 4)
+
+    def test_a_selected_empty_switch_is_skipped_and_given_back(self):
+        from lab.qc.sim import TONE_LAB
+
+        self.choose(PLEXI, HIWATT)
+        self.device.player_selects(TONE_LAB, 0)
+        start = self.device.position.copy()
+        self.assertEqual([args[1] for args in self.save()], [1, 2])
+        self.assertNotIn((TONE_LAB, 0), self.device.slots)
+        self.assertEqual(self.device.position, start)
+
+    def test_a_same_name_replacement_stops_reuse_and_fresh_slots_leave_it_alone(self):
+        items = self.choose(PLEXI, HIWATT)
+        self.save()
+        receipt = items[0]["receipt"]
+        slot = receipt["slot"]
+        address = slot["folder_key"], slot["position"]
+        self.device.save_slot(*address, receipt["name"], [(HIWATT, {})])
+        replacement = self.device.slots[address]
+        self.assertEqual(self.save(), [])
+        self.assertIn("changed", self.studio.state.status)
+        self.assertIn("changed", self.sets.layout()[0][1][2])
+        self.sets.toggle_placement()
+        self.assertTrue(self.sets.fresh)
+        self.assertEqual([args[1] for args in self.save()], [2, 3])
+        self.assertEqual(self.device.slots[address], replacement)
+
+    def test_a_save_that_discovers_a_recall_waits_for_the_player_to_choose_verify(self):
+        self.choose(PLEXI, HIWATT)
+        self.save()
+        self.device.log.clear()
+        self.sets.save_set(verify_recall=False)
+        self.settle()
+        self.assertTrue(self.sets.verify_needed)
+        self.assertIn("Verify and save", self.studio.state.status)
+        self.assertEqual(self.device.log, [])
+
+    def test_a_lost_write_reply_is_reconciled_after_reopening_the_local_set(self):
+        from unittest.mock import patch
+
+        self.choose(PLEXI, HIWATT, PLEXI)
+        writer = self.device.write_preset_file
+
+        def lost_reply(folder, position, name):
+            writer(folder, position, name)
+            if name == "02 Song 2":
+                raise RuntimeError("The reply was lost.")
+
+        with patch.object(self.device, "write_preset_file", lost_reply):
+            self.assertEqual([args[1] for args in self.save()], [0, 1])
+        self.assertTrue(self.sets.interrupted())
+        self.sets = self.studio.sets = Setlists(self.studio)
+        self.assertEqual([args[1] for args in self.save()], [2])
+        self.assertFalse(self.sets.interrupted())
+        self.assertEqual([item["receipt"]["slot"]["position"] for item in self.sets.current()["items"]], [0, 1, 2])
+
+    def test_reordering_previews_both_switch_sequences_without_touching_the_unit(self):
+        self.choose(PLEXI, HIWATT, PLEXI)
+        self.save()
+        self.device.log.clear()
+        self.sets.move(1, 2)
+        rows, ordered, consecutive = self.sets.layout()
+        self.assertEqual(([found[0] for found in rows.values()], ordered, consecutive), (["1A", "1D", "1E"], 2, 3))
+        self.sets.toggle_placement()
+        self.assertEqual([found[0] for found in self.sets.layout()[0].values()], ["1D", "1E", "1F"])
+        self.assertEqual(self.device.log, [])
+        self.assertEqual([args[1] for args in self.save()], [3, 4, 5])
+
+
 class SetlistDeskTest(DeskCase):
     def test_song_actions_fit_beside_shape_and_changing_one_row_leaves_the_others_alone(self):
         from lab.desk.theme import GLYPH
@@ -339,7 +445,7 @@ class SetlistDeskTest(DeskCase):
             actions = [w for w in view.rows[0].winfo_children()
                        if "text" in w.keys() and w["text"] in (GLYPH["use"], GLYPH["not this"])]
             self.assertEqual(len(actions), 2)
-            for part in (view.level, view.save, *actions):
+            for part in (view.level, view.placement, view.save, *actions):
                 self.assertTrue(part.winfo_ismapped() and inside(part, self.root))
                 self.assertGreaterEqual(part.winfo_width(), part.winfo_reqwidth())
         first, second = view.rows[:2]

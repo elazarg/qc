@@ -21,6 +21,7 @@ of each; this tool does not set their levels.
 """
 
 from dataclasses import replace
+from itertools import groupby
 import math
 import re
 import tkinter as tk
@@ -199,10 +200,14 @@ def with_trim(chain, trim_db, *, scene=None, measured=False):
 
 def measure_set(engine, targets, dry, *, stop=None):
     """Measure each part using the built preset's actual control values, as when saving it."""
-    from lab.tools.common import render
+    from lab.tools.common import render_scenes
 
-    return {key: measure(render(engine, chain, dry, scene=key[1], knobs=knobs, tail=.5, stop=stop)).to_record()
-            for key, (chain, knobs) in targets.items()}
+    readings = {}
+    for (chain, knobs), group in groupby(targets.items(), key=lambda target: target[1]):
+        keys = [key for key, _ in group]
+        returns = render_scenes(engine, chain, dry, [key[1] for key in keys], knobs=knobs, tail=.5, stop=stop)
+        readings.update((key, measure(samples).to_record()) for key, samples in zip(keys, returns))
+    return readings
 
 
 def audition_reading(engine, chain, knobs, dry, scene, *, stop=None, interrupt=False):
@@ -268,14 +273,16 @@ def part_offset(name):
     return float(found[1]) if found else 0.
 
 
-def with_output_trim(chain, requested):
-    """Move terminal lane levels together within the unit's bounds across all scenes."""
+def with_output_trim(chain, requested, *, scene=None):
+    """Move terminal lane levels together within the unit's bounds in one scene or every scene."""
+    from lab.sound.chain import at_scene, in_scene, same
+
     rows = {r: dict(chain.rows[r].output) for r in output_rows(chain)}
     stored = {r: output.get(catalog.LANE_VOLUME, leveling.norm_of(0.)) for r, output in rows.items()}
     if not stored:
         return chain, 0.
-    before = [leveling.db_of(v) for value in stored.values()
-              for v in (value if isinstance(value, tuple) else (value,))]
+    scenes = range(SCENES) if scene is None else (scene,)
+    before = [leveling.db_of(in_scene(value, index)) for value in stored.values() for index in scenes]
     floor = min(0., leveling.db_range()[0] - min(before))
     ceiling = max(0., CEILING_DB - max(before))
     applied = max(floor, min(ceiling, requested))
@@ -285,9 +292,15 @@ def with_output_trim(chain, requested):
     def shifted(v):
         return leveling.norm_of(leveling.db_of(v) + applied)
 
+    if scene is not None and any(same(value, shifted(value)) for value in (
+            in_scene(stored_level, scene) for stored_level in stored.values())):
+        return chain, 0.
     for r, output in rows.items():
         value = stored[r]
-        output[catalog.LANE_VOLUME] = tuple(map(shifted, value)) if isinstance(value, tuple) else shifted(value)
+        if scene is None:
+            output[catalog.LANE_VOLUME] = tuple(map(shifted, value)) if isinstance(value, tuple) else shifted(value)
+        else:
+            output[catalog.LANE_VOLUME] = at_scene(value, scene, shifted(in_scene(value, scene)))
         chain = chain.with_row(r, replace(chain.rows[r], output=tuple(output.items())))
     return chain, applied
 
@@ -556,7 +569,8 @@ class LevelsTool(Tool):
                 self.say("The sound, scene, phrase or music reference changed. Fit it again.")
                 return
             measured = {**evidence, "phrase": studio.phrase_key(), "digest": chain.audio_key(), "scene": scene or 0,
-                        "knobs": dict(sound.knobs)}
+                        "knobs": dict(sound.knobs),
+                        "measurement_context": studio.ear.measurement_context(chain, scene or 0)}
             if chain == sound.chain:
                 fresh.origin["music_fit"] = measured
                 studio.store.save(fresh)

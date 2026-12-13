@@ -26,8 +26,10 @@ console, what it prints is lost.
 
 from concurrent.futures import Future
 import multiprocessing
+import os
 from queue import Empty
 import threading
+import time
 import traceback
 
 
@@ -51,8 +53,6 @@ class Fault(RuntimeError):
 def _traced(device):
     """The device as it is, or, when TONE_LAB_TRACE names a file, with every call on it written there
     (`lab.qc.trace`). A trace holds the player's presets: keep it in the data folder or in `personal/`."""
-    import os
-
     path = os.environ.get("TONE_LAB_TRACE")
     if not path:
         return device
@@ -123,7 +123,7 @@ def _serve(commands, replies, stop, stopped_before, simulated, folder, physical_
             if options.pop("_progress", False):
                 options = {**options, "progress": lambda value, ticket=ticket: replies.put((ticket, "progress", value))}
             try:
-                if name in ("show", "present", "cache", "hear", "hear_shaped", "record"):
+                if name in ("show", "present", "cache", "hear", "hear_shaped", "record", "save", "save_slots"):
                     options = {**options, "stop": stop}
                 if name == "record":                # `Host.enough` ends this take and keeps it
                     enough.clear()
@@ -241,6 +241,8 @@ class Host:
     def call(self, name, *args, progress=None, **options):
         """Send a command; its `Future` holds the result. `progress`, if given, is called (on another thread) with
         whatever the command reports while it runs."""
+        if name == "present" and os.environ.get("TONE_LAB_TRACE"):
+            options = {**options, "requested_at": time.monotonic()}
         future = Future()
         with self.lock:
             if self.failed is not None:

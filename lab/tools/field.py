@@ -130,6 +130,21 @@ def difference(before, after):
     )
 
 
+def another_take(recorded, active, instrument):
+    """A different performance on this instrument. Prefer the same gesture on a different pickup."""
+    current = next((item for item in recorded if item.get("id") == active), None)
+    if current is None or current.get("instrument") != instrument:
+        return None
+
+    def preference(item):
+        same_gesture = bool(current.get("gesture") and item.get("gesture") == current["gesture"])
+        other_pickup = bool(current.get("setting") and item.get("setting") and item["setting"] != current["setting"])
+        return same_gesture, other_pickup
+
+    return max((item for item in recorded if item.get("instrument") == instrument and item.get("id")
+                and item["id"] != active), key=preference, default=None)
+
+
 # ---- operations, run where the unit is held ----
 
 def contrast(engine, a, b, dry, scene=0, knobs=(None, None), *, stop=None):
@@ -147,12 +162,12 @@ REACH = {"octave": 1., "dB": 12., "points": 50.}
 DELTA_ROW = 18
 
 
-def draw_deltas(chart, deltas, *, width):
+def draw_deltas(chart, deltas, *, width, other=None):
     """Draw `contrast`'s "perceptual_delta" as one signed bar each from a centre line: to the right in B's colour
     where B has more, to the left in A's where A has more, with the measure's name and B's change in figures."""
     chart.delete("all")
     chart.configure(height=len(deltas) * DELTA_ROW + 4)
-    name, value_room = 150, 96
+    name, value_room = 150, 134 if other else 96
     half = (width - name - value_room) / 2 - 4
     centre = name + half + 4
     chart.create_line(centre, 0, centre, len(deltas) * DELTA_ROW + 4, fill=RULE)
@@ -163,23 +178,32 @@ def draw_deltas(chart, deltas, *, width):
         if abs(reach) >= .01:
             chart.create_rectangle(centre, y - 5, centre + reach * half, y + 5, fill=TONE_B if value > 0 else TONE_A,
                                    outline="")
-        chart.create_text(width, y, text=f"{value:+.1f} {unit}", anchor="e", font=(FONT, 9), fill=SUBTLE)
+        numbers = f"{value:+.1f}"
+        if other:
+            second = other[row][1]
+            x = centre + half * bounded(second / REACH[unit])
+            chart.create_oval(x - 3, y - 3, x + 3, y + 3, fill=SUBTLE, outline=DARK)
+            numbers += f"  {second:+.1f}"
+        chart.create_text(width, y, text=f"{numbers} {unit}", anchor="e", font=(FONT, 9), fill=SUBTLE)
 
 
-def draw_bands(chart, values, *, width, height):
+def draw_bands(chart, values, *, width, height, other=None):
     """Draw the difference in each octave band (`contrast`'s "spectrum_db") as bars up and down from a line: up in
     B's colour where B has more of the band, down in A's where A has more. The bands are named by their centre in
     Hz."""
     chart.delete("all")
     centre = (height - 18) / 2 + 6
     chart.create_line(4, centre, width - 4, centre, fill=RULE)
-    scale = max(6., max(abs(value) for value in values))
+    scale = max(6., max(abs(value) for value in (*values, *(other or ()))))
     step = (width - 10) / len(values)
     for index, (value, name) in enumerate(zip(values, BAND_NAMES)):
         x = 5 + step * (index + .5)
         y = centre - value / scale * (centre - 14)
         chart.create_rectangle(x - step * .28, centre, x + step * .28, y, fill=TONE_B if value > 0 else TONE_A,
                                outline="")
+        if other:
+            y2 = centre - other[index] / scale * (centre - 14)
+            chart.create_oval(x - 3, y2 - 3, x + 3, y2 + 3, fill=SUBTLE, outline=PAPER)
         chart.create_text(x, height - 8, text=name + (" Hz" if index == len(values) - 1 else ""), font=(FONT, 9),
                           fill=SUBTLE)
     chart.create_text(4, 3, anchor="nw", text="▲ more in B", font=(FONT, 9), fill=TONE_B)

@@ -8,9 +8,10 @@ import unittest
 
 from lab.qc.sim import SimUnit
 from lab.qc.slots import BUILD
-from lab.qc.unit import Unit
+from lab.qc.unit import Refused, Unit
 from lab.sound import catalog, chain as chains
 from lab.sound.chain import Block, Chain, Op, Row, differences, plan_values
+from lab.sound.sounds import settings
 
 RECTIFIER, V30, DELAY = 1018, 12001, 6011
 GAIN = catalog.model(RECTIFIER).index("GAIN")
@@ -28,6 +29,43 @@ def by_scene():
 
 
 class SceneValuesTest(unittest.TestCase):
+    def test_scene_count_includes_text_and_numeric_selectors_and_labels(self):
+        cab = Block(V30, ((1, (0., "CIR_aa", 0., "CIR_bb") + (0.,) * 4),))
+        chain = Chain((Row((cab,)),), ("Verse",))
+        self.assertEqual(chain.scenes_in_use(), 4)
+        self.assertEqual(chain.name_scene(5, "Solo").scenes_in_use(), 6)
+        self.assertTrue(any("D CIR_bb" in text for text in settings(cab).values()))
+
+    def test_mixer_and_splitter_write_scalars_in_the_chosen_scene(self):
+        device = SimUnit()
+        unit = Unit(device, settle=.05, sleep=lambda seconds: None)
+        device.recall(**BUILD)
+        split = Row((Block(RECTIFIER),), split=(1, 3), mixer={0: .4}, splitter={0: .5})
+        initial = Chain((split,))
+        held = unit.apply(initial)
+        wanted = initial.with_row(0, replace(split, mixer={0: (.4, .55) + (.4,) * 6},
+                                             splitter={0: (.5, .5, .75) + (.5,) * 5}))
+        writes = plan_values(held, wanted, resting_scene=3)
+        self.assertEqual([op.args[1] for op in writes if op.kind == "lane_assign"], ["splitter", "mixer"])
+        self.assertTrue(all(isinstance(op.args[-1], float) for op in writes if op.kind == "lane"))
+        device.set_scene(3)
+        after = unit.apply(wanted, preserve_scene=True)
+        self.assertEqual(differences(after, wanted), [])
+        self.assertEqual(device.scene, 3)
+        same_in_every_scene = unit.apply(initial)
+        self.assertEqual(differences(same_in_every_scene, initial), [])
+
+    def test_unsupported_split_scene_write_is_refused_before_changing_the_grid(self):
+        device = SimUnit()
+        device.supports_split_scene_writes = False
+        unit = Unit(device, settle=.05)
+        device.recall(**BUILD)
+        device.log.clear()
+        split = Row((Block(RECTIFIER),), split=(1, 3), mixer={0: (.4, .55) + (.4,) * 6})
+        with self.assertRaisesRegex(Refused, "mixer on row 1"):
+            unit.apply(Chain((split,)))
+        self.assertEqual(device.log, [])
+
     def test_a_value_held_by_scene_can_be_made_the_same_in_every_scene(self):
         unit = Unit(SimUnit(), settle=.05, sleep=lambda seconds: None)
         unit.device.recall(**BUILD)

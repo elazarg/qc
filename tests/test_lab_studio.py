@@ -5,6 +5,9 @@ import isolated  # noqa: E402,F401  (a data folder of its own; no way to the rea
 from concurrent.futures import Future
 import json
 import unittest
+from unittest.mock import patch
+
+from qc_mcp import leveling
 
 from lab.desk.studio import Studio
 from lab.hearing.measure import summary as measured_words
@@ -406,6 +409,107 @@ class StudioTest(StudioCase):
                                                   encoding="utf-8")
         self.studio.restore()
         self.assertEqual((self.studio.state.a, self.studio.state.b, self.studio.state.side), (None, None, "a"))
+
+
+class SceneEditTest(StudioCase):
+    def test_a_copied_scene_keeps_the_original_part_and_undo_restores_b(self):
+        from lab.sound.chain import MULTI_OUT, differences, routed
+
+        studio = self.studio
+        amp = Block(PLEXI, {0: (.4, .6) + (.4,) * 6}, (True, False) + (True,) * 6,
+                    expression=((0, 1, 0., 1.),), stomp=((0, "primary", True),))
+        row = Row((amp, Block(V30)), inlet=1, outlet=19, output={catalog.LANE_VOLUME: leveling.norm_of(-1.)})
+        chain = Chain((row,), ("Verse", "Lead"))
+        studio.put("b", Sound("Previous B", one_row(PLEXI), {"kind": "designed"}))
+        before = studio.state.b
+        studio.put("a", Sound("Song", chain, {"kind": "designed"}))
+        self.settle()
+        studio.scene(1)
+        self.settle()
+        self.assertTrue(studio.edit_scene("Solo", "-2", copy_scene=True, switches=((0, 1),)))
+        self.settle()
+        variation = studio.sound("b")
+        self.assertEqual(studio.sound("a").chain, chain)
+        self.assertEqual(variation.parent, studio.sound("a").id)
+        self.assertEqual(studio.state.scene, 2)
+        self.assertEqual(variation.chain.labels[:3], ("Verse", "Lead", "Solo"))
+        block = variation.chain.block(0, 0)
+        self.assertEqual(block.values[0], (.4, .6, .6) + (.4,) * 5)
+        self.assertEqual(block.bypass, (True, False, False) + (True,) * 5)
+        self.assertEqual((block.expression, block.stomp), (amp.expression, amp.stomp))
+        self.assertEqual(variation.chain.block(0, 1).bypass, (False, False, True) + (False,) * 5)
+        self.assertEqual(variation.chain.routes, chain.routes)
+        faders = dict(variation.chain.rows[0].output)[catalog.LANE_VOLUME]
+        self.assertAlmostEqual(leveling.db_of(faders[2]), -3.)
+        self.assertEqual(faders[:2] + faders[3:], (leveling.norm_of(-1.),) * 7)
+        self.assertEqual(studio.state.shown, "single")
+        slot, _ = self.host.call("save", variation.chain, "Scene test").result(10)
+        reopened, _ = self.host.call("read", slot).result(10)
+        self.assertEqual(differences(reopened, routed(variation.chain, 1, MULTI_OUT)), [])
+        studio.undo()
+        self.settle()
+        self.assertEqual(studio.state.b, before)
+
+    def test_a_scene_lift_uses_only_available_measured_headroom(self):
+        from lab.hearing.measure import measure
+
+        studio = self.studio
+        studio.put("b", Sound("Verse", one_row(PLEXI, V30).name_scene(0, "Verse"), {"kind": "designed"}))
+        self.settle()
+        with patch.object(studio.ear, "level_evidence", return_value=None):
+            self.assertFalse(studio.edit_scene("Solo", 2., copy_scene=True))
+        with patch.object(studio.ear, "level_evidence", return_value={"true_peak_db": -4.5}):
+            self.assertTrue(studio.edit_scene("Solo", 2., copy_scene=True))
+        self.settle()
+        chain = studio.sound("b").chain
+        output = dict(chain.rows[0].output)[catalog.LANE_VOLUME]
+        self.assertAlmostEqual(leveling.db_of(output[1]), 1.5)
+        self.assertAlmostEqual(leveling.db_of(output[0]), 0.)
+        slot, _ = self.host.call("save", chain, "Scene lift").result(10)
+        reopened, _ = self.host.call("read", slot).result(10)
+        verse, solo = self.host.call("lab.tools.common.render_scenes", reopened, studio.phrase[1], (0, 1),
+                                     tail=.2).result(10)
+        self.assertAlmostEqual(measure(solo).rms_db - measure(verse).rms_db, 1.5, places=2)
+
+
+class ReuseTest(StudioCase):
+    def test_reusing_a_block_and_a_row_keeps_b_neighbours_and_uses_undo(self):
+        studio = self.studio
+        amp = Block(PLEXI, {0: (.35, .6) + (.35,) * 6})
+        source = Chain((Row((amp, Block(V30)), inlet=1, outlet=19),), ("Verse", "Solo"))
+        target = one_row(FUZZ, GREENBACK)
+        studio.put("a", Sound("Donor", source, {"kind": "designed"}))
+        studio.put("b", Sound("Destination", target, {"kind": "designed"}))
+        self.settle()
+        self.assertTrue(studio.reuse(0, 0, 0))
+        self.settle()
+        added = studio.sound("b").chain
+        self.assertEqual(added.rows[0].cells[:3], (*target.rows[0].cells[:2], amp))
+        self.assertEqual(added.rows[1:], target.rows[1:])
+        studio.undo()
+        self.settle()
+        self.assertTrue(studio.reuse(0, None, 2))
+        self.settle()
+        added = studio.sound("b").chain
+        self.assertEqual(added.rows[2], source.rows[0])
+        self.assertEqual(added.rows[0], target.rows[0])
+        self.assertEqual(studio.sound("a").chain, source)
+
+    def test_reuse_checks_assignments_routes_and_dependencies_before_copying(self):
+        from dataclasses import replace
+        from lab.qc.assets import Asset, IR_PATH
+        from lab.sound.reuse import transplant
+
+        target = one_row(PLEXI).with_block(0, 0, Block(PLEXI, stomp=((0, "primary", True),)))
+        source = one_row(V30).with_block(0, 0, Block(V30, stomp=((0, "primary", False),)))
+        with self.assertRaisesRegex(ValueError, "footswitch already assigned"):
+            transplant(source, target, 0, 0, 0)
+        split = source.with_row(0, replace(source.rows[0], split=(1, 3)))
+        with self.assertRaisesRegex(ValueError, "own input and output and no split"):
+            transplant(split, target, 0, None, 2)
+        loader = source.with_block(0, 0, Block(catalog.IR_LOADER, {IR_PATH: "CIR_aa"}))
+        with self.assertRaisesRegex(ValueError, "missing from the last Quad Cortex asset list"):
+            transplant(loader, target, 0, 0, 0, inventory=[Asset("ir", "CIR_bb", "Other")])
 
 
 class SongPartTest(StudioCase):

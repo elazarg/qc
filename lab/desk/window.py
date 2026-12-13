@@ -119,17 +119,48 @@ def link(parent, text, action, *, color=SOFT):
     return found
 
 
-def history_groups(folder):
+def chain_words(chain, assets_by_key):
+    """Local search terms for a sound, including every scene's asset bindings."""
+    from lab.knowledge import real
+    from lab.qc.assets import references
+
+    words = list(chain.labels)
+    for _, _, block in chain.blocks:
+        words.extend((block.name, str(block.model), real(block.model)))
+        for asset in references(block, assets_by_key):
+            words.extend((asset.kind, asset.key, asset.name))
+            if asset.capture_version:
+                words.append(f"V{asset.capture_version}")
+    return " ".join(dict.fromkeys(words)).casefold()
+
+
+def history_groups(folder, songs=(), *, assets_by_key=None):
     """Sound metadata grouped by its first request, most recent groups and members first."""
+    from lab.qc.assets import cached, key_index
+    from lab.sound.chain import Chain
+
+    if assets_by_key is None:
+        assets_by_key = key_index(cached(folder) or ())
+    parts = {}
+    linked = {}
+    for song in songs:
+        for part in song.get("parts") or ():
+            if isinstance(part, dict) and isinstance(part.get("sound"), str):
+                parts.setdefault(part["sound"], []).append(str(part.get("name", "")))
+                linked.setdefault(part["sound"], set()).add(str(song["name"]))
     records = {}
     for path in (Path(folder) / "sounds").glob("*.json"):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-            records[str(record["id"])] = {"id": str(record["id"]), "name": str(record["name"]),
+            sound_id = str(record["id"])
+            song_names = sorted(linked.get(sound_id, ()))
+            records[sound_id] = {"id": sound_id, "name": str(record["name"]), "content": "", "songs": song_names,
                                           "created": str(record.get("created", "")),
                                           "origin": dict(record.get("origin") or {}),
                                           "marks": [str(mark) for mark in record.get("marks") or []],
                                           "saved": bool(record.get("saved"))}
+            content = chain_words(Chain.from_record(record["chain"]), assets_by_key)
+            records[sound_id]["content"] = " ".join((content, *song_names, *parts.get(sound_id, ()))).casefold()
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
 
@@ -154,13 +185,13 @@ def history_groups(folder):
                                            reverse=True)]
 
 
-def history_rows(folder, query=""):
+def history_rows(folder, query="", *, groups=None):
     """Rows of the History panel, with the request headings, marks and optional text filter."""
     words = query.casefold().split()
     rows = []
-    for heading, members in history_groups(folder):
-        members = [record for record in members if all(word in f"{heading} {record['request']} {record['name']}".casefold()
-                                                       for word in words)]
+    for heading, members in (history_groups(folder) if groups is None else groups):
+        members = [record for record in members if all(word in (
+            f"{heading} {record['request']} {record['name']} {record['content']}".casefold()) for word in words)]
         if not members:
             continue
         rows.append((None, heading))
@@ -199,6 +230,7 @@ class Desk:
         self.strip_key = self.scene_key = None      # the same for the round's chips and the scene chips
         self.dragging = False           # something in the panel is being dragged: the panel is left as it is
         self.expanded = set()           # blocks whose named settings are shown in the Chain panel
+        self.reuse_choice = None        # (source sound, row, block) in the Chain panel's disclosure
         self.show_gestures = False      # what is played, offered for the next take in the Phrase panel
         self.show_nano = False
         self.show_measured = False      # whether the Chain panel lists what was measured, line by line
@@ -214,6 +246,7 @@ class Desk:
         self.history_query = ""         # what History's sounds are filtered by
         self.guitar_words = False       # the Guitar panel says its chart in sentences too
         self.preset_more = False        # whether the Sounds panel shows what else can be done with a preset
+        self.preset_import = False      # whether the Presets tab is choosing one exported file
         self.reference_scene = "Default scene"      # the scene a preset is captured in as a reference
         self.contrast = None            # what "Measure A and B now" found, and for which sounds and phrase
         self.save_target = None         # (sound id, knob positions) the name being typed is for
@@ -461,8 +494,17 @@ class Desk:
         self.level_note = label(self.level_row, size=9, color=SUBTLE)
         self.level_note.pack(side="left")
         link(self.level_row, "Back to the desk's own level", self.clear_listening).pack(side="left")
-        self.scene_row = tk.Frame(main, bg=PAPER)
-        self.scene_row.pack(fill="x", pady=(8, 0))
+        self.scene_area = tk.Frame(main, bg=PAPER)
+        self.scene_area.pack(fill="x", pady=(8, 0))
+        bar = tk.Frame(self.scene_area, bg=PAPER)
+        bar.pack(fill="x")
+        self.scene_toggle = link(bar, "Edit scene", lambda: self.edit_scene(self.studio.sound(self.studio.state.side)),
+                                 color=ACCENT)
+        named(self.scene_toggle, self.scene_edit_unavailable)
+        self.scene_row = tk.Frame(bar, bg=PAPER)
+        self.scene_row.pack(side="left", fill="x", expand=True)
+        self.scene_editor = None
+        self.scene_block_picker = None
         self.strip = tk.Frame(main, bg=PAPER)
         self.strip.pack(fill="x", pady=(10, 0))
         self.chips = tk.Frame(self.strip, bg=PAPER)
@@ -546,7 +588,7 @@ class Desk:
         hint(ask, CONVENTIONS).pack(side="right", padx=(0, 8))
         # What is under the tiles is given its room first, from the bottom up, so that in a small window the
         # tiles give way and the ask line, the buttons and the round's chips are never squeezed.
-        for widget in (ask, self.working_row, self.line, row, self.strip, self.scene_row):
+        for widget in (ask, self.working_row, self.line, row, self.strip, self.scene_area):
             widget.pack_configure(side="bottom", before=pair)
 
     # ---- drawing ----
@@ -592,7 +634,8 @@ class Desk:
         loudness, speaker, track = self.volumes[side]
         for widget in (loudness, speaker, track):
             widget.configure(bg=bg)
-        if sound is None or self.studio.state.blind:
+        if sound is None or self.studio.state.blind or (
+                self.scene_block_picker is not None and self.scene_block_picker.winfo_manager()):
             loudness.pack_forget()
             return
         if not loudness.winfo_manager():
@@ -726,7 +769,7 @@ class Desk:
 
             self.level_note.configure(text=f"Volume: {reading(studio.listening)}")
             if not self.level_row.winfo_manager():
-                self.level_row.pack(side="bottom", fill="x", pady=(6, 0), after=self.scene_row)
+                self.level_row.pack(side="bottom", fill="x", pady=(6, 0), after=self.scene_area)
         elif self.level_row.winfo_manager():
             self.level_row.pack_forget()
         since = studio.loop_since[1] if studio.loop_since and state.mode in ("phrase", "once") else None
@@ -957,34 +1000,146 @@ class Desk:
         return " · ".join(parts)
 
     def draw_scenes(self):
-        scenes = self.studio.scenes()
-        if self.studio.state.blind:
-            count = max(len(self.studio.scenes(side)) for side in ("a", "b"))
+        from lab.qc.library import SCENES
+
+        studio, state = self.studio, self.studio.state
+        sound = studio.sound(state.side)
+        scenes = studio.scenes()
+        if state.blind:
+            count = max(len(studio.scenes(side)) for side in ("a", "b"))
             scenes = [(index, "") for index in range(count)]
-        key = (tuple(scenes), self.studio.state.scene, self.studio.state.side)
+        key = (tuple(scenes), state.scene, state.side, sound.id if sound else None, state.blind)
         if key == self.scene_key:
             return
         self.scene_key = None               # until they are drawn whole
+        self.close_scene_editor()
         for child in self.scene_row.winfo_children():
             child.destroy()
+        if sound and not state.blind:
+            self.scene_toggle.pack(side="right", before=self.scene_row)
+            self.scene_toggle.configure(fg=DIM if sound.chain.native_only else ACCENT)
+        else:
+            self.scene_toggle.pack_forget()
         # Drawn as the unit's footswitches, the chosen one lit in the side's colour, each with its scene's name:
         # the letters A to H are the unit's, and the desk's A and B are sides. The letter is said on hover.
-        color = SIDE[self.studio.state.side]
+        color = SIDE[state.side]
         for scene, name in scenes:
-            chosen = scene == self.studio.state.scene
+            chosen = scene == state.scene
             switch = tk.Frame(self.scene_row, bg=PAPER, cursor="hand2")
             switch.pack(side="left", padx=(0, 10))
             lamp = tk.Canvas(switch, width=16, height=16, bg=PAPER, highlightthickness=0, cursor="hand2")
             lamp.create_oval(2, 2, 14, 14, fill=color if chosen else TILE, outline=color if chosen else SUBTLE,
                              width=2, tags="switch")
             lamp.pack(side="left")
-            words = tk.Label(switch, text=name or f"Scene {'ABCDEFGH'[scene]}", bg=PAPER, cursor="hand2",
+            words = tk.Label(switch, text=name or f"Scene {SCENES[scene]}", bg=PAPER, cursor="hand2",
                              font=(FONT, 9, "bold" if chosen else "normal"), fg=INK if chosen else SOFT, padx=4)
             words.pack(side="left")
             for part in (switch, lamp, words):
-                part.bind("<ButtonRelease-1>", lambda _, scene=scene: self.studio.scene(scene))
-            named(lamp, f"Scene {'ABCDEFGH'[scene]}")
+                part.bind("<ButtonRelease-1>", lambda _, scene=scene: studio.scene(scene))
+            named(lamp, f"Scene {SCENES[scene]}")
         self.scene_key = key
+
+    def edit_scene(self, sound):
+        """Disclose the selected scene's edit below its footswitches."""
+        from lab.qc.library import SCENES
+
+        if self.scene_editor is not None or sound is None:
+            self.close_scene_editor()
+            return
+        studio = self.studio
+        why = self.scene_edit_unavailable()
+        if why:
+            studio.fault(why)
+            return
+        count = max(1, sound.chain.scenes_in_use())
+        scene = studio.state.scene if studio.state.scene < count else 0
+        editor = self.scene_editor = tk.Frame(self.scene_area, bg=DARK, padx=8, pady=5)
+        editor.pack(fill="x", pady=(4, 0))
+        for tile, *_ in self.tiles.values():
+            tile.configure(pady=5)
+        row = tk.Frame(editor, bg=DARK)
+        row.pack(fill="x")
+        name = tk.StringVar(row, value=sound.chain.labels[scene])
+        level = tk.StringVar(row, value="0")
+        copied = tk.BooleanVar(row)
+        switches = set()
+
+        def apply():
+            if studio.edit_scene(name.get(), level.get(), copy_scene=copied.get(), switches=sorted(switches)):
+                self.close_scene_editor()
+
+        button(row, "Apply to B", apply).pack(side="right")
+        label(row, f"Scene {SCENES[scene]}", bold=True).pack(side="left", padx=(0, 6))
+        for value, width, words in ((name, 12, "Scene name"), (level, 4, "Level change in dB")):
+            entry = tk.Entry(row, textvariable=value, width=width, bg=TILE, fg=INK, insertbackground=INK,
+                             font=(FONT, 10), relief="flat")
+            entry.pack(side="left", padx=(0, 4), ipady=3)
+            named(entry, words)
+        label(row, "dB", color=SOFT).pack(side="left", padx=(0, 6))
+        full = count >= len(SCENES)
+        copy = tk.Checkbutton(row, text="Copy scene" if full else f"Copy to scene {SCENES[count]}", variable=copied,
+                              bg=DARK, fg=INK, selectcolor=TILE, activebackground=DARK, activeforeground=INK,
+                              disabledforeground=DIM, font=(FONT, 9), highlightthickness=0,
+                              state="disabled" if full else "normal")
+        copy.pack(side="left")
+        named(copy, "All eight scenes are in use" if full else f"Copy to unused scene {SCENES[count]}")
+        if sound.chain.blocks:
+            self.scene_blocks(editor, row, sound.chain, scene, switches)
+
+    def scene_edit_unavailable(self):
+        sound = self.studio.sound(self.studio.state.side)
+        if sound and sound.chain.native_only:
+            return "This sound has controls Tone Lab cannot copy. Edit it in Cortex Control."
+        return ""
+
+    def close_scene_editor(self):
+        if self.scene_editor is not None:
+            self.scene_editor.destroy()
+            self.scene_editor = None
+            self.scene_block_picker = None
+            for tile, *_ in self.tiles.values():
+                tile.configure(pady=13)
+            self.scene_volumes()
+
+    def scene_volumes(self):
+        """The tile faders give their space to the scene's block switches while those are open."""
+        for side, (tile, *_) in self.tiles.items():
+            self.show_volume(side, self.studio.sound(side), tile["bg"])
+
+    def scene_blocks(self, editor, row, chain, scene, switches):
+        """Disclose the blocks whose on/off state can change in this scene."""
+        from lab.sound.chain import in_scene
+
+        blocks = self.scene_block_picker = tk.Frame(editor, bg=DARK)
+
+        def disclose():
+            if blocks.winfo_manager():
+                blocks.pack_forget()
+            else:
+                blocks.pack(fill="x", pady=(4, 0))
+            self.scene_volumes()
+
+        control = link(row, "Blocks", disclose, color=ACCENT)
+        control.pack(side="left")
+        named(control, "Switch blocks in this scene")
+        for r, column, block in chain.blocks:
+            at = (r, column)
+            bypass = in_scene(block.bypass, scene)
+            chip = tk.Label(blocks, text=block_glyph(block), font=icon_font(12), padx=8, pady=4, cursor="hand2")
+
+            def paint(chip=chip, at=at, bypass=bypass):
+                chip.configure(bg=CHOSEN if at in switches else TILE,
+                               fg=DIM if bypass ^ (at in switches) else INK)
+
+            def toggle(_, at=at, paint=paint):
+                switches.symmetric_difference_update((at,))
+                paint()
+
+            paint()
+            chip.bind("<ButtonRelease-1>", toggle)
+            named(chip, lambda block=block, at=at, bypass=bypass: f"{block.name} · row {at[0] + 1}, "
+                  f"block {at[1] + 1} · {'off' if bypass ^ (at in switches) else 'on'}")
+        blocks.bind("<Configure>", lambda event: flow(blocks, blocks.winfo_children(), width=event.width))
 
     def draw_strip(self, on_b=None):
         """The round on show: its three designs as chips, the next and the earlier round, and what it aims for."""
@@ -1432,6 +1587,8 @@ class Desk:
         label(self.into, sound.name, size=12, bold=True, wrap=400).pack(fill="x")
         if sound.explanation:
             label(self.into, sound.explanation, size=9, color=SOFT, wrap=400).pack(fill="x", pady=(2, 6))
+        if studio.state.side == "a" and studio.sound("b") and sound.chain.blocks:
+            self.panel_reuse(sound)
         from lab.knowledge import named_settings
         from lab.sound.sounds import settings as stated
 
@@ -1512,6 +1669,49 @@ class Desk:
         self.expanded ^= {place}
         self.fill_panel()
 
+    def panel_reuse(self, sound):
+        """Choose what to copy from A and where to add it on B."""
+        from lab.tools.common import disclosure, listbox, sized
+
+        studio = self.studio
+        choices = []
+        for r, row in enumerate(sound.chain.rows):
+            if row.blocks:
+                choices.append((r, None, f"Whole row {r + 1}"))
+                choices.extend((r, column, f"Row {r + 1} · {block.name}") for column, block in row.blocks)
+        part = disclosure(self.into, "Reuse on B", note="Blocks go at the end of a row. A whole row needs its own "
+                          "input and output and an empty row on B. Scene values follow their letters.")
+        self.reuse_picker = part
+        select = listbox(part, height=4)
+        select.pack(fill="x")
+        for index, (r, column, title) in enumerate(choices):
+            select.insert("end", title)
+            if self.reuse_choice == (sound.id, r, column):
+                select.selection_set(index)
+        sized(select, 4)
+        row = tk.Frame(part, bg=DARK)
+        row.pack(fill="x", pady=(4, 0))
+
+        def places(_=None):
+            for child in row.winfo_children():
+                child.destroy()
+            picked = select.curselection()
+            if not picked:
+                return
+            r, column, _ = choices[picked[0]]
+            self.reuse_choice = (sound.id, r, column)
+            for at, (chain, reason) in studio.reuse_options(r, column).items():
+                action = button(row, f"Row {at + 1}", lambda at=at: studio.reuse(r, column, at))
+                action.pack(side="left", padx=(0, 4))
+                if chain is None:
+                    action.configure(state="disabled", disabledforeground=DIM)
+                named(action, reason or f"Add to row {at + 1} on B")
+
+        select.bind("<<ListboxSelect>>", places)
+        if select.curselection():
+            part.show(True)
+            places()
+
     def toggle_nano(self):
         self.show_nano = not self.show_nano
         self.fill_panel()
@@ -1530,21 +1730,31 @@ class Desk:
                   "whatever their levels.").pack(side="left")
         found = self.contrast
         if found and found["key"] == self.contrast_key():
+            other = found.get("other", {})
+            item = field.another_take(self.studio.recorded_phrases(), self.studio.phrase[0], self.studio.state.instrument)
+            if item and not other:
+                check = button(row, "Check another take", lambda: self.measure_difference(item))
+                check.pack(side="left", padx=6)
+                named(check, take_words(item, self.studio.state.instrument))
             label(self.into, "B against A, level aside", size=9, color=SOFT).pack(fill="x", pady=(4, 2))
+            if other:
+                label(self.into, f"▬ Phrase    ● {other['take']}", color=SOFT, size=9, wrap=390).pack(fill="x")
             deltas = tk.Canvas(self.into, bg=DARK, width=400, highlightthickness=0)
             deltas.pack(fill="x")
-            field.draw_deltas(deltas, found["perceptual_delta"], width=400)
+            field.draw_deltas(deltas, found["perceptual_delta"], width=400, other=other.get("perceptual_delta"))
             chart = tk.Canvas(self.into, bg=PAPER, width=400, height=110, highlightthickness=0)
             chart.pack(fill="x", pady=(8, 0))
-            field.draw_bands(chart, found["spectrum_db"], width=400, height=110)
+            field.draw_bands(chart, found["spectrum_db"], width=400, height=110, other=other.get("spectrum_db"))
 
     def contrast_key(self):
         """What a measured contrast holds for: the two sounds as they are set, and the phrase."""
         sounds = [self.studio.sound(side) for side in ("a", "b")]
-        return tuple((sound.id, json.dumps(sound.knobs, sort_keys=True)) if sound else None
-                     for sound in sounds) + (self.studio.phrase_key(), self.studio.state.scene)
+        scene = self.studio.state.scene
+        return tuple((sound.id, sound.chain.audio_key(), dict(sound.knobs),
+                      self.studio.ear.measurement_context(sound.chain, scene)) if sound else None
+                     for sound in sounds) + (self.studio.phrase_key(), scene, self.studio.state.instrument)
 
-    def measure_difference(self):
+    def measure_difference(self, other=None):
         from lab.tools.common import send
 
         studio = self.studio
@@ -1553,14 +1763,48 @@ class Desk:
             studio.say("Put sounds on A and B and choose a phrase first.")
             return
         key = self.contrast_key()
+        dry = studio.phrase[1]
+        previous = self.contrast
+        if other:
+            import numpy as np
+            from lab.desk.studio import loudest_at
+            from lab.tools.phrases import dry_of
+
+            if not previous or previous["key"] != key:
+                studio.say("Measure the current phrase first.")
+                return
+            try:
+                take, _ = dry_of(read_wave(studio.folder / "phrases" / other["id"] / "dry.wav"))
+                start, length = loudest_at(take, seconds=len(dry) / RATE)
+                alternate = take[start:start + length]
+                if np.array_equal(alternate, dry):
+                    studio.say("These takes contain the same phrase. Record another take.")
+                    return
+                dry = alternate
+            except (OSError, ValueError) as error:
+                studio.say(f"Choose another take. {error}")
+                return
 
         def measured(found):
-            if key != self.contrast_key():
+            current = self.contrast_key()
+            if other and self.contrast is not previous:
                 return
-            self.contrast = {**found, "key": key}
+            if current != key:
+                # A first replay can measure the USB offset. Nothing else may change under a comparison.
+                if other or current[2:] != key[2:]:
+                    return
+                for old, new in zip(key[:2], current[:2]):
+                    if not new or old[:3] != new[:3] or "calibration" in old[3]:
+                        return
+                    if old[3] != {k: v for k, v in new[3].items() if k != "calibration"}:
+                        return
+            if other:
+                self.contrast = {**previous, "other": {**found, "take": take_words(other, studio.state.instrument)}}
+            else:
+                self.contrast = {**found, "key": current}
             self.refill("Difference")
 
-        if not send(studio, "lab.tools.field.contrast", a.chain, b.chain, studio.phrase[1],
+        if not send(studio, "lab.tools.field.contrast", a.chain, b.chain, dry,
                     studio.state.scene, (a.knobs, b.knobs),
                     done=measured, failed=lambda error: studio.say(str(error)), renders=True,
                     working="Playing the phrase silently through A and B…"):
@@ -1673,12 +1917,23 @@ class Desk:
             return
         from lab.qc.library import cached, place
         from lab.tools import library
-        from lab.tools.common import SCENE_LETTERS
+        from lab.tools.common import FileChoice, SCENE_LETTERS, button as quiet_button, usual_folders
+
+        if self.preset_import:
+            back = quiet_button(self.tray, "‹ Presets", self.toggle_preset_import, quiet=True)
+            back.pack(anchor="w", pady=(0, 6))
+            picker = FileChoice(self.tray, folders=usual_folders("preset", self.studio.folder), patterns=("*.pb",),
+                                choose=self.import_preset, height=4, action="Keep in History")
+            picker.pack(fill="x")
+            return
 
         entries = cached(self.studio.folder)
         top = tk.Frame(self.tray, bg=DARK)
         top.pack(fill="x", pady=(0, 6))
         button(top, "Read the unit again", self.read_directory).pack(side="right")
+        import_file = quiet_button(top, "Import .pb", self.toggle_preset_import, quiet=True)
+        import_file.pack(side="right", padx=(0, 6))
+        named(import_file, "Keep one CorOS 4.1 preset file in History")
         if not entries:
             label(top, "Not read yet." if entries is None else "No presets of yours on the unit.",
                   color=SUBTLE).pack(side="left")
@@ -1737,6 +1992,27 @@ class Desk:
         button(actions, "Leave it on the unit", lambda: self.leave_preset(chosen())).pack(side="left", padx=(6, 0))
         hint(actions, "Selects the preset on the unit. It stays selected when the app closes.").pack(side="left")
 
+    def toggle_preset_import(self):
+        self.preset_import = not self.preset_import
+        self.fill_panel()
+
+    def import_preset(self, path):
+        from lab.qc.discovery import keep_preset_file
+
+        studio = self.studio
+        if "import preset" in studio.doing:
+            return
+
+        def imported(found):
+            self.preset_import = False
+            if self.panel == "Sounds" and self.sounds_kind == "Presets":
+                self.choose_sounds("History")
+            studio.say(f"{found['name'] or path.stem} is in History.")
+
+        studio.begin("import preset", f"Reading {path.name}…")
+        studio.later(studio.reading.submit(keep_preset_file, path, "4.1", studio.store), imported,
+                     lambda error: studio.fault(f"Could not import {path.name}. {error}"), doing="import preset")
+
     def reference_preset(self, row):
         """Play the phrase silently through a saved preset and keep the return as a reference for Tone search."""
         from lab.tools import library
@@ -1750,10 +2026,11 @@ class Desk:
             return
         slot, name, setlist = row
         scene = None if self.reference_scene == "Default scene" else SCENE_LETTERS.index(self.reference_scene)
-        phrase_name = studio.phrase[0]
+        phrase_name, loop = studio.phrase[0], studio.phrase_key()
 
         def captured(found):
-            library.keep_reference(Path(studio.folder), {"slot": slot, "setlist": setlist}, scene, found, phrase_name)
+            library.keep_reference(Path(studio.folder), {"slot": slot, "setlist": setlist}, scene, found, phrase_name,
+                                   loop=loop)
             studio.say(f"Reference ready · {found['name']}" + (f" · scene {self.reference_scene}" if scene is not None
                                                                else "") + ". Tone search can match against it.")
 
@@ -1864,27 +2141,48 @@ class Desk:
         self.studio.read_directory(lambda entries: self.refill("Sounds"))
 
     def search_items(self):
+        from lab.qc import assets, versions
         from lab.qc.library import cached, place
+        from lab.sound.chain import Chain
 
         items = []
+        assets_by_key = assets.key_index(assets.cached(self.studio.folder) or ())
+        inspected = set()
+        for record in versions.listed(self.studio.folder):
+            try:
+                name = record["name"]
+                slot = record["slot"]
+                words = chain_words(Chain.from_record(record["chain"]), assets_by_key)
+                if slot:
+                    inspected.add((slot["folder_key"], slot["position"], name))
+                detail = f"Preset version · {record['at'][:10]}"
+                items.append((name, detail, f"{name} {words}".casefold(), ("version", record["key"])))
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
         for row in cached(self.studio.folder) or ():
             try:
                 name, slot = row["name"], row["slot"]
                 location = f"{row['setlist']} {place(slot['position'])}"
-                items.append((name, f"Preset · {location}", f"{name} {location}".casefold(), ("preset", slot, name)))
+                unseen = " · no local read" if (slot["folder_key"], slot["position"], name) not in inspected else ""
+                items.append((name, f"Preset · {location}{unseen}", f"{name} {location}".casefold(),
+                              ("preset", slot, name)))
             except (KeyError, TypeError, AttributeError):
                 continue
-        for _, members in history_groups(self.studio.folder):
+        for _, members in history_groups(self.studio.folder, self.studio.store.songs(), assets_by_key=assets_by_key):
             for record in members:
                 name, request = record["name"], record["request"]
                 origin = record["origin"]
-                text = f"{name} {request} {origin.get('request') or ''} {origin.get('song') or ''}".casefold()
-                items.append((name, "Sound · History", text, ("sound", record["id"])))
+                text = f"{name} {request} {origin.get('request') or ''} {origin.get('song') or ''} {record['content']}"
+                songs = ", ".join(record["songs"])
+                items.append((name, f"Sound · {songs or 'History'}", text.casefold(), ("sound", record["id"])))
         return items
 
     def open_search_hit(self, target):
         if target[0] == "preset":
             self.studio.work_on(*target[1:], side="b")
+            return
+        if target[0] == "version":
+            self.studio.audition_version(target[1])
             return
         try:
             sound = self.studio.store.sound(target[1])
@@ -1907,7 +2205,8 @@ class Desk:
         studio = self.studio
         self.sounds_kind = "History"
         self.sounds_tabs()
-        for song in studio.store.songs():
+        songs = studio.store.songs()
+        for song in songs:
             parts = []
             for part in song.get("parts", []):
                 try:
@@ -1923,11 +2222,11 @@ class Desk:
         box = tk.Listbox(self.tray, bg=DARK, fg=INK, selectbackground=TILE, relief="flat", highlightthickness=0,
                          font=(FONT, 9), height=24, exportselection=False)
         rows = []
+        groups = history_groups(studio.folder, songs)
 
         def fill(*_):
-            # Every word typed must be in the sound's name or in the request it came from.
             self.history_query = search.get()
-            rows[:] = history_rows(studio.folder, self.history_query)
+            rows[:] = history_rows(studio.folder, self.history_query, groups=groups)
             box.delete(0, "end")
             for index, (sound_id, text) in enumerate(rows):
                 box.insert("end", text)

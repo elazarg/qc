@@ -29,7 +29,7 @@ import time
 from uuid import uuid4
 
 from lab.sound import catalog
-from lab.sound.chain import Chain, TOLERANCE
+from lab.sound.chain import Chain, TOLERANCE, same
 from lab.sound.knobs import normalize     # knobs once named for a mechanism are carried to their quality
 
 INSTRUMENTS = (
@@ -281,8 +281,7 @@ def _key(name):
 # ---- Reading a chain in words ----
 
 def settings(block, *, every=False):
-    """A block's stated values by parameter name, in display units. Unnamed or textual values are skipped
-    unless `every`."""
+    """A block's stated values by parameter name. `every` returns the stated shared numeric values."""
     info = block.info
     found = {}
     if not info:
@@ -297,11 +296,14 @@ def settings(block, *, every=False):
             # A value that differs by scene: its first scene's, then each scene where it differs.
             if every:
                 continue
-            first = catalog.to_display(block.model, index, value[0])
-            others = [f"{'ABCDEFGH'[scene]} {catalog.to_display(block.model, index, item):.3g}"
-                      for scene, item in enumerate(value) if abs(item - value[0]) > TOLERANCE]
+            def shown(item):
+                return item[:32] if isinstance(item, str) else f"{catalog.to_display(block.model, index, item):.3g}"
+
+            first = shown(value[0])
+            others = [f"{'ABCDEFGH'[scene]} {shown(item)}"
+                      for scene, item in enumerate(value) if not same(item, value[0])]
             if others:
-                found[param.name] = f"{first:.3g} ({', '.join(others)})"
+                found[param.name] = f"{first} ({', '.join(others)})"
             continue
         if not every and index in defaults and abs(defaults[index] - value) < TOLERANCE:
             continue

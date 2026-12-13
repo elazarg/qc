@@ -335,7 +335,7 @@ class HistoryPanelTest(DeskCase):
         self.assertEqual([text for _, text in history_rows(self.home)],
                          ["“classic rock crunch”", "    ↳ Plexi  ★", "    Hiwatt  ✕", "    Plexi  ♥",
                           "“a singing lead”", "    Lead", "From the unit", "    My preset"])
-        self.assertEqual([text for _, text in history_rows(self.home, "lead")], ["“a singing lead”", "    Lead"])
+        self.assertEqual([text for _, text in history_rows(self.home, "singing lead")], ["“a singing lead”", "    Lead"])
         self.assertEqual([text for _, text in history_rows(self.home, "crunch hiwatt")],
                          ["“classic rock crunch”", "    Hiwatt  ✕"])
         self.desk.toggle("History")
@@ -349,6 +349,72 @@ class HistoryPanelTest(DeskCase):
         self.desk.toggle("History")
         self.press("Put on A")
         self.assertIn("Choose a sound", self.studio.state.status)
+
+    def test_search_and_history_find_models_scenes_and_assets(self):
+        from lab.desk.search import matches
+        from lab.qc import assets
+
+        self.open()
+        ir = Block(assets.IR_STEREO, {assets.IR_RIGHT_PATH: ("CIR_aa", "CIR_bb") + ("CIR_aa",) * 6})
+        chain = one_row(PLEXI).with_block(0, 1, ir).name_scene(1, "Solo")
+        sound = self.studio.store.save(Sound("Favorite", chain, {"kind": "designed"}))
+        self.assertEqual(history_rows(self.home, "solo cir_bb plexi")[-1][0], sound.id)
+        result = matches(self.desk.search_items(), "solo cir_bb plexi")
+        self.assertEqual([hit[3] for hit in result], [("sound", sound.id)])
+
+    def test_search_and_history_index_the_asset_inventory_once_per_pass(self):
+        from unittest.mock import patch
+
+        from lab.desk.search import matches
+        from lab.qc import assets, versions
+
+        self.open()
+        ir = assets.Asset("ir", "CIR_bb", "Second mic")
+        cab = Block(V30, {9: ("CIR_aa", ir.key) + ("CIR_aa",) * 6})
+        chain = one_row(PLEXI).with_block(0, 1, cab).name_scene(1, "Solo")
+        sound = self.studio.store.save(Sound("Favorite", chain, {"kind": "designed"}))
+        version = {"name": "Archived", "slot": None, "chain": chain.to_record(), "at": "2026-12-13", "key": "version"}
+        scans = []
+
+        class Inventory:
+            def __iter__(self):
+                scans.append(1)
+                return iter((ir,))
+
+        with patch.object(assets, "cached", return_value=Inventory()) as cached:
+            self.assertEqual(history_rows(self.home, "second mic")[-1][0], sound.id)
+            self.assertEqual((cached.call_count, len(scans)), (1, 1))
+            with patch.object(versions, "listed", return_value=[version]):
+                result = matches(self.desk.search_items(), "solo second mic plexi")
+            self.assertEqual((cached.call_count, len(scans)), (2, 2))
+        self.assertEqual({hit[3] for hit in result}, {("sound", sound.id), ("version", "version")})
+
+
+class ArchivedVersionsTest(DeskCase):
+    def test_an_archived_preset_can_be_compared_and_put_on_b(self):
+        from lab.qc import sim, versions
+        from lab.tools.controls import ControlsTool
+
+        self.open()
+        self.studio.put("a", Sound("Current", one_row(PLEXI, V30).name_scene(1, "Lead"), {"kind": "designed"}))
+        self.settle()
+        first = self.studio.state.a
+        archived = sim.SimUnit()._preset("Before rehearsal", [(PLEXI, {}), (V30, {})])
+        archived.scene_labels[1] = "Solo"
+        key = versions.keep(self.home, archived, kind="import", schema="4.1")
+        tool = ControlsTool.open(self.desk)
+        tool.archives.show(True)
+        self.root.update()
+        tool.archive_box.selection_set(0)
+        tool.archive_box.event_generate("<<ListboxSelect>>")
+        self.root.update()
+        self.assertIn("Solo → Lead", tool.archive_text["text"])
+        self.assertTrue(any(hit[3] == ("version", key) for hit in self.desk.search_items()))
+        tool.archive_put.invoke()
+        self.settle()
+        self.assertEqual(self.studio.state.a, first)
+        self.assertEqual(self.studio.sound("b").origin["version"], key)
+        self.assertEqual(self.studio.sound("b").chain.labels[1], "Solo")
 
 
 class DrawingTest(DeskCase):

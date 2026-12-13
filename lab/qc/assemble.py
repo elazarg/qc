@@ -120,15 +120,20 @@ def _values(params, values):
     return True
 
 
-def generate(folder, base, wanted, *, placed=False):
+def generate(folder, base, wanted, *, placed=False, decline=None):
     """Return a full working preset, or None when the ordinary builder should continue.
 
     Use only recorded processor assignments. A CPU cost estimate cannot
     predict the layout the unit will actually choose, even for a row that
     appears to fit on one processor.
     """
-    if not eligible(base, wanted):
+    def refused(reason):
+        if decline is not None:
+            decline(reason)
         return None
+
+    if not eligible(base, wanted):
+        return refused("unsupported sound or build grid")
     grid = deepcopy(base)
     grid.scene_labels[:] = wanted.labels
     for r, (lane, row) in enumerate(zip(grid.chains, wanted.rows)):
@@ -136,12 +141,12 @@ def generate(folder, base, wanted, *, placed=False):
             ids = [block.model for _, block in row.blocks]
             recorded = _read(_layout_path(folder, ids)) if ids else bytes(4)
             if recorded is None or len(recorded) != 4:
-                return None
+                return refused("row layout unavailable")
             layout = grid.layout_code_1 if r == 0 else grid.layout_code_2
             layout[0] = int.from_bytes(recorded, "little")
         lane.in_portid, lane.out_portid = 0, row.outlet
         if not _values(lane.output_control[0].params, row.output):
-            return None
+            return refused("unsupported row controls")
         for c in range(COLUMNS):
             cell, block = lane.models[c], row.cells[c]
             flags = grid.bypass[r].colBypass[c]
@@ -156,13 +161,13 @@ def generate(folder, base, wanted, *, placed=False):
             if not placed:
                 default = _defaults(folder, block.model, type(cell))
                 if default is None:
-                    return None
+                    return refused("block defaults unavailable")
                 cell.CopyFrom(default)
             if cell.hash != block.model or not _fresh(cell) or not _values(cell.params, block.params):
-                return None
+                return refused("unsupported block controls or defaults")
             flags.sceneMode = isinstance(block.bypass, tuple)
             if flags.sceneMode and len(block.bypass) != SCENES:
-                return None
+                return refused("incomplete scene bypass values")
             for i, flag in enumerate(flags.sceneBypass):
                 flag.bypass = block.bypass[i] if flags.sceneMode else block.bypass
             for switch, _, momentary in block.stomp:
@@ -177,4 +182,4 @@ def generate(folder, base, wanted, *, placed=False):
     actual = from_preset(grid)
     if native.complete(grid) and actual.labels == wanted.labels and not differences(actual, wanted):
         return grid
-    return None
+    return refused("generated grid does not match the sound")

@@ -349,6 +349,8 @@ def replayed(lines):
         found["adopted"] += 1
 
     for number, entry in enumerate(entries[1:], start=2):
+        if "event" in entry:
+            continue
         call, args, options = entry["call"], entry.get("args", []), entry.get("options", {})
         if call in NOT_REPLAYED or "raised" in entry:
             continue
@@ -494,6 +496,38 @@ class TraceTest(unittest.TestCase):
             found = replayed(path.read_text(encoding="utf-8").splitlines())
         self.assertEqual((found["problems"], found["late"]), ([], []))
         self.assertGreater(found["compared"], 10)
+
+    def test_present_records_the_path_and_host_to_ready_time_without_changing_call_replay(self):
+        import json
+        from unittest import mock
+
+        from lab.qc.host import Host
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "session.jsonl"
+            first = one_row(PLEXI, V30)
+            revised = first.with_block(0, 0, first.block(0, 0).set(0, .8))
+            with mock.patch.dict(os.environ, {"TONE_LAB_TRACE": str(path)}):
+                host = Host(Path(folder) / "home", simulated=True, local=True)
+                try:
+                    host.ready.result(10)
+                    host.call("open").result(10)
+                    expected = [host.call("present", "b", first).result(10),
+                                host.call("present", "b", first).result(10),
+                                host.call("present", "b", revised, revision=True).result(10),
+                                host.call("present", "a", one_row(V30)).result(10),
+                                host.call("present", "b", revised).result(10)]
+                finally:
+                    host.close()
+            lines = path.read_text(encoding="utf-8").splitlines()
+        entries = [json.loads(line) for line in lines]
+        timings = [entry for entry in entries if entry.get("event") == "present"]
+        self.assertEqual(expected, ["build", "same", "in place", "build", "recall"])
+        self.assertEqual([entry["path"] for entry in timings], expected)
+        self.assertTrue(all(entry["ready_seconds"] >= entry["engine_seconds"] >= 0. for entry in timings))
+        self.assertEqual([entry["playing"] for entry in timings], [None] * 5)
+        self.assertIn({"event": "build", "path": "ordinary", "reasons": ["build slot has no template"]}, entries)
+        self.assertEqual(replayed(lines)["problems"], [])
 
     def test_a_unit_that_rounds_replays_within_what_counts_as_the_same_value(self):
         with TemporaryDirectory() as folder:

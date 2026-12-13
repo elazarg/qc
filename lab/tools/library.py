@@ -56,7 +56,7 @@ def leave(engine, slot, *, stop=None):
 
 # ---- on the desk's side ----
 
-def keep_reference(folder, row, scene, captured, phrase_name):
+def keep_reference(folder, row, scene, captured, phrase_name, *, loop=None):
     """Keep a captured return, with what it is of, where Tone search finds references."""
     from lab.hearing.audio import write_wave
 
@@ -65,7 +65,7 @@ def keep_reference(folder, row, scene, captured, phrase_name):
     target.mkdir(parents=True)
     write_wave(target / "wet.wav", captured["wet"])
     record = {"name": captured["name"], "setlist": row.get("setlist", ""), "slot": row["slot"],
-              "scene": scene, "phrase": phrase_name, "digest": captured["digest"],
+              "scene": scene, "phrase": phrase_name, "loop": loop or phrase_name, "digest": captured["digest"],
               "created": stamp.isoformat(timespec="seconds")}
     (target / "reference.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
     return target

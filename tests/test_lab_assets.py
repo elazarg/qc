@@ -117,6 +117,28 @@ class BlockTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no key"):
             assets.block_for(Asset("ir", "", "Factory 412"))
 
+    def test_an_ordinary_block_never_needs_the_asset_inventory(self):
+        class UnusedInventory:
+            def __iter__(self):
+                raise AssertionError("A drive block does not bind assets")
+
+        drive = Block(22)
+        self.assertEqual(assets.references(drive, UnusedInventory()), [])
+        self.assertIsNone(assets.bound(drive, UnusedInventory()))
+
+    def test_an_asset_lookup_is_shared_by_both_mics_stereo_slots_and_scene_captures(self):
+        second = Asset("ir", "CIR_abcd", "Other cabinet")
+        by_key = assets.key_index((IR, second, V1, MINE))
+        self.assertIs(assets.key_index(by_key), by_key)
+        later = (IR.key, second.key.upper()) + (IR.key,) * 6
+        cab = Block(V30, {1: IR.key, 9: later})
+        loader = assets.block_for(IR, stereo=True).set(assets.IR_RIGHT_PATH, later)
+        for block in (cab, loader):
+            self.assertEqual(assets.references(block, by_key), [IR, second])
+            self.assertEqual(assets.references(block, by_key, scene=0), [IR])
+        capture = assets.block_for(V1).set(assets.CAPTURE_FILE, (V1.key, MINE.key.upper()) + (V1.key,) * 6)
+        self.assertEqual(assets.references(capture, by_key), [V1, Asset("capture", MINE.key, MINE.name, "user", 1)])
+
 
 class SubstituteTest(unittest.TestCase):
     def test_putting_an_ir_in_a_stock_cab_sets_both_slots_and_keeps_the_filter(self):

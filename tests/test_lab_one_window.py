@@ -247,6 +247,24 @@ class HostedTest(DeskCase):
         self.assertEqual(self.root.winfo_children()[0].winfo_toplevel(), self.root)
         self.assertEqual([child.winfo_class() for child in self.root.winfo_children()], ["Frame"])   # one page
 
+    def test_tone_search_uses_only_the_loop_it_actually_compared_with_the_reference(self):
+        tool = self.tool("search")
+        take, dry = self.studio.phrase
+        self.studio.use_phrase(take, dry, 0, len(dry))
+        self.pump()
+        tool.reference_from_a()
+        self.pump()
+        tool.match()
+        self.pump()
+        self.assertTrue(tool.results[0]["same_take"])
+        self.assertTrue(tool.tones(tool.entries()))
+        self.studio.use_phrase(take, dry, 0, len(dry) // 2)
+        self.pump()
+        self.assertFalse(tool.tones(tool.entries()))
+        tool.match()
+        self.pump()
+        self.assertFalse(tool.results[0]["same_take"])
+
     def test_the_tools_main_part_fits_without_scrolling_where_it_was_made_to(self):
         """At the size the desk opens with, these show all of what they open with. The others (the choice of a
         backup or an export while none is chosen yet, the Guitar Learner, the teaching) scroll."""
@@ -620,6 +638,7 @@ class FoldedIntoTheDeskTest(DeskCase):
         self.assertIn("Reference ready · Brit 2203 · scene B", self.studio.state.status)
         found = search.references(self.home)
         self.assertEqual((found[0]["name"], found[0]["scene"], found[0]["phrase"]), ("Brit 2203", 1, "phrase-1"))
+        self.assertEqual(found[0]["loop"], self.studio.phrase_key())
 
     def test_a_preset_is_left_on_the_unit_from_the_sounds_panel(self):
         self.presets(self.PRESET)
@@ -650,6 +669,32 @@ class FoldedIntoTheDeskTest(DeskCase):
         self.assertGreater(len(chart.find_all()), 8)        # a bar for each octave band
         self.assertEqual(len(self.desk.contrast["spectrum_db"]), 8)
         self.studio.turn({"brightness": .5}, "b")           # B is not the sound that was measured any more
+        self.pump()
+        self.assertEqual(self.charts(), [])
+
+    def test_checking_another_take_adds_a_second_reading_without_changing_the_loop_or_the_sounds(self):
+        from lab.tools.phrases import keep
+        from support import note
+
+        self.put("a", Sound("Clean", chain(gain_db=0.), {"kind": "designed"}))
+        self.put("b", Sound("Plexi", chain(PLEXI, V30), {"kind": "designed"}))
+        guitar = self.studio.state.instrument
+        first, _, _ = keep(self.home, note(1.2, .07), instrument=guitar, setting="Neck")
+        keep(self.home, note(.9, .06), instrument=guitar, setting="Bridge")
+        self.desk.choose_recorded(first, 0, 24000)
+        selected = self.studio.phrase_key()
+        self.desk.toggle("Difference")
+        self.press("Measure A and B now")
+        self.pump()
+        result = self.desk.contrast
+        self.press("Check another take")
+        self.pump()
+        self.assertEqual(self.studio.phrase_key(), selected)
+        self.assertEqual(self.desk.contrast["key"], result["key"])
+        self.assertIn("Bridge", self.desk.contrast["other"]["take"])
+        for chart, count in zip(self.charts(), (4, 8)):
+            self.assertEqual(sum(chart.type(i) == "oval" for i in chart.find_all()), count)
+        self.studio.turn({"brightness": .5}, "b")
         self.pump()
         self.assertEqual(self.charts(), [])
 

@@ -45,6 +45,7 @@ for a sound that has since left B is offered, not applied.
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 import json
+import math
 from pathlib import Path
 import time
 import traceback
@@ -975,6 +976,72 @@ class Studio:
         count = sound.chain.scenes_in_use()
         return [(scene, sound.chain.labels[scene]) for scene in range(count)] if count > 1 else []
 
+    def edit_scene(self, name, change_db, *, copy_scene=False, switches=()):
+        """Put a scene variation of the selected sound on B as one undoable change."""
+        from lab.qc.library import SCENES
+        from lab.sound.chain import at_scene, in_scene
+        from lab.sound.design import SCENE_NAME
+        from lab.tools.levels import with_output_trim
+
+        sound = self.sound(self.state.side)
+        if sound is None or self.state.blind:
+            return False
+        chain = sound.chain
+        if chain.native_only:
+            self.fault("This sound has controls that Tone Lab cannot copy. Edit it in Cortex Control.")
+            return False
+        count = max(1, chain.scenes_in_use())
+        source = self.state.scene if self.state.scene < count else 0
+        target = count if copy_scene else source
+        if target >= len(SCENES):
+            self.fault("All eight scenes are in use.")
+            return False
+        name = name.strip() or (f"Scene {SCENES[target]}" if copy_scene else "")
+        if len(name) > SCENE_NAME or any(letter in name for letter in "\r\n"):
+            self.fault(f"Use one line of up to {SCENE_NAME} characters for the scene name.")
+            return False
+        try:
+            change_db = float(change_db or 0.)
+            if not math.isfinite(change_db):
+                raise ValueError
+        except (TypeError, ValueError):
+            self.fault("Enter the level change as a number in dB.")
+            return False
+        if change_db > 0:
+            if switches:
+                self.fault("Apply the block changes and listen to the new scene before raising its level.")
+                return False
+            evidence = self.ear.level_evidence(sound) or {}
+            peak = evidence.get("true_peak_db")
+            if evidence.get("clipped") or peak is None or not math.isfinite(peak):
+                self.fault("Listen to this scene on the current phrase before raising its level.")
+                return False
+            room = -3. - peak - (2. if evidence.get("short") else 0.)
+            if room < .1:
+                self.fault("There is no measured headroom to raise this scene's level.")
+                return False
+            change_db = min(change_db, math.floor(room * 10) / 10)
+        if copy_scene:
+            chain = chain.copy_scene(source, target)
+        chain = chain.name_scene(target, name)
+        chain, applied = with_output_trim(chain, change_db, scene=target)
+        if change_db and not applied:
+            self.fault("The output faders could not make that change. Check the level or try a larger cut.")
+            return False
+        if not switches and chain == sound.chain and self.state.side == "b":
+            return True
+        shown = f"Scene {SCENES[target]}" + (f" {name}" if name and name != f"Scene {SCENES[target]}" else "")
+        changes = [f"Copied scene {SCENES[source]} to {shown}" if copy_scene else shown]
+        if applied:
+            changes.append(f"{applied:+.1f} dB")
+        for r, column in switches:
+            block = chain.block(r, column)
+            bypass = not in_scene(block.bypass, target)
+            chain = chain.with_block(r, column, replace(block, bypass=at_scene(block.bypass, target, bypass)))
+            changes.append(f"{block.name} {'off' if bypass else 'on'}")
+        self._revised("b", sound, chain, " · ".join(changes), scene=target)
+        return True
+
     def select(self, side):
         """Hear the sound on a side. After the player chose a preset of their own on the unit, this is the way back
         to the desk's sounds."""
@@ -1169,6 +1236,36 @@ class Studio:
         said = f"{block.name} {'on again' if block.bypass else 'off'}"
         self._revised(side, sound, sound.chain.with_block(row, column, replace(block, bypass=not block.bypass)), said)
 
+    def reuse_options(self, row, column, destination=None):
+        """Preview where a block or row from A can be added to B, or why a destination cannot take it."""
+        from lab.qc.assets import cached
+        from lab.sound.reuse import transplant
+
+        source, target = self.sound("a"), self.sound("b")
+        if source is None or target is None or self.state.blind:
+            return {}
+        inventory = cached(self.folder)
+        options = {}
+        for at in range(len(target.chain.rows)) if destination is None else (destination,):
+            try:
+                added = transplant(source.chain, target.chain, row, column, at, inventory=inventory)
+            except ValueError as error:
+                options[at] = (None, str(error))
+            else:
+                options[at] = (added, "")
+        return options
+
+    def reuse(self, row, column, destination):
+        """Add the chosen block or row from A to B as one Undo step."""
+        chain, issue = self.reuse_options(row, column, destination).get(destination, (None, "Choose A and B first."))
+        if issue:
+            self.fault(issue)
+            return False
+        source = self.sound("a")
+        title = f"Row {row + 1}" if column is None else source.chain.block(row, column).name
+        self._revised("b", self.sound("b"), chain, f"{title} from A added to row {destination + 1} on B")
+        return True
+
     def volume(self, change_db, side=None):
         """The sound on a side made louder or quieter by `change_db`, in its own level and saved with it
         (`levels.with_volume`: the output faders, then a clean trim at the end; never the amp, never the desk's
@@ -1186,11 +1283,11 @@ class Studio:
             return
         self._revised(side, sound, chain, f"Volume {volume_of(chain):+.1f} dB")
 
-    def _revised(self, side, sound, chain, said):
+    def _revised(self, side, sound, chain, said, **changes):
         """A copy of `sound` with another chain and the same knob positions, put on `side`, and `said`."""
         copy = Sound(f"{sound.name}"[:24], chain, {"kind": "revised", "from": sound.id, "request": said},
                      parent=sound.id, knobs=dict(sound.knobs), explanation=sound.explanation)
-        self.put(side, copy)
+        self.put(side, copy, **changes)
         self.say(said + ".")
 
     def difference(self):
@@ -1485,6 +1582,22 @@ class Studio:
 
     # ---- presets on the unit ----
 
+    def audition_version(self, key):
+        """Put a verified local copy on B so it can be compared with the sound on A."""
+        from lab.qc import versions
+
+        if self.state.blind:
+            return
+        try:
+            sound = versions.sound(self.folder, key)
+        except (OSError, ValueError) as error:
+            self.fault(f"Could not open the local preset version. {error}")
+            return
+        if sound.chain.native_only and not self.host.simulated:
+            self.fault("This version has controls Tone Lab cannot reproduce. Open it in Cortex Control.")
+            return
+        self.put("b", sound, status=f"{sound.name} on B from the local preset version.")
+
     def work_on(self, slot, name, *, note="", side=None):
         """Bring a preset onto one side, or onto A with a copy on B to change."""
         revision = self.state.revision
@@ -1507,10 +1620,13 @@ class Studio:
 
         self.later(self.host.call("read", slot), read, doing="read")
 
-    def save(self, name=None, sound_id=None, knob_values=None, then=None, missed=None, batch_sound=None):
+    def save(self, name=None, sound_id=None, knob_values=None, then=None, missed=None, batch_sound=None,
+             operation=None, previous=None):
         """Save a sound to the unit. `sound_id` and `knob_values` are the sound and knobs the name was confirmed
         for; by default the sound on the selected side as it is now. `then(slot)` follows the save and `missed(error)` a
         save that failed (a set saved song by song)."""
+        if operation is None and self.sets.saving is not None:
+            return
         sound = batch_sound or (self.store.sound(sound_id) if sound_id else self.sound(self.state.side))
         if sound is None:
             self.say("Nothing is on the selected side to save.")
@@ -1518,20 +1634,28 @@ class Studio:
         knob_values = dict(sound.knobs if knob_values is None else knob_values)
         name = (name or sound.name)[:24]
         chain, level_note = (sound.chain, "") if batch_sound else self._saved_level(sound, knob_values)
-        self.stop()
+        if operation is None:
+            self.stop()
         self.begin("save", f"Saving {name} to the Tone Lab setlist…")
 
         def saved(result):
-            slot, _ = result
-            fresh = self.store.sound(sound.id)
-            fresh.saved = {"slot": slot, "name": name, "knobs": knob_values}
-            self.store.save(fresh)
+            slot = result[0]
+            try:
+                fresh = self.store.sound(sound.id)
+                fresh.saved = {"slot": slot, "name": name, "knobs": knob_values}
+                self.store.save(fresh)
+            except (OSError, ValueError) as error:
+                failed(error)
+                return
             self.marks.into_song(fresh)
             self.marks.learn()
             self._set(shown=None, status=f"Saved · Tone Lab {slot['position'] + 1} · {name}{level_note}")
             if then is not None:
-                then(slot)
-            if "save" not in self.doing:        # the last of a set, or a save of its own: the sound back on show
+                if operation:
+                    then(slot, result[2])
+                else:
+                    then(slot)
+            if operation is None and "save" not in self.doing:
                 self._show()
 
         def failed(error):
@@ -1539,7 +1663,8 @@ class Studio:
             if missed is not None:
                 missed(error)
 
-        self.later(self.host.call("save", chain, name, knob_values or None), saved, failed, doing="save")
+        options = {"operation": operation, "previous": previous, "journal_folder": str(self.folder)} if operation else {}
+        self.later(self.host.call("save", chain, name, knob_values or None, **options), saved, failed, doing="save")
 
     def _saved_level(self, sound, knob_values):
         from lab.tools.levels import fitted_chain, saved_settings

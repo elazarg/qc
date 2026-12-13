@@ -52,13 +52,13 @@ def a_round():
             ]}
 
 
-def take(home, name, setting):
+def take(home, name, setting, frequency=196):
     from lab.hearing.audio import write_wave
 
     folder = Path(home) / "phrases" / name
     folder.mkdir(parents=True)
     time_ = np.arange(48000 * 8) / 48000
-    audio = .3 * np.sin(2 * np.pi * 196 * time_) * np.exp(-2.5 * (time_ % .8)) * (.4 + .6 * np.sin(time_ * .9) ** 2)
+    audio = .3 * np.sin(2 * np.pi * frequency * time_) * np.exp(-2.5 * (time_ % .8)) * (.4 + .6 * np.sin(time_ * .9) ** 2)
     write_wave(folder / "dry.wav", audio[:, None].astype(np.float32))
     item = {"id": name, "instrument": "Charvel", "setting": setting, "recorded": "2026-11-20T10:00:00+00:00"}
     (folder / "phrase.json").write_text(json.dumps(item), encoding="utf-8")
@@ -69,16 +69,20 @@ class Gallery:
         from lab.desk.studio import Studio
         from lab.desk.window import Desk
         from lab.qc.host import Host
+        from lab.qc.sim import SimUnit
+        from lab.qc.slots import saving_layout
         from lab.sound.assistant import Assistant
 
         self.out = Path(out)
         self.out.mkdir(parents=True, exist_ok=True)
         self.home = Path(tempfile.mkdtemp(prefix="tone-lab-gallery-"))
         take(self.home, "take-1", "Bridge · Series")
-        take(self.home, "take-2", "Neck · Parallel")
+        take(self.home, "take-2", "Neck · Parallel", frequency=247)
         rows = [{"slot": {"folder_key": "/media/p4/Presets/My Presets", "position": index * 3, "is_factory": False},
                  "name": name, "setlist": "My Presets"} for index, name in enumerate(PRESETS)]
-        (self.home / "directory.json").write_text(json.dumps({"presets": rows}), encoding="utf-8")
+        key, files = saving_layout(SimUnit().list_directory())
+        (self.home / "directory.json").write_text(json.dumps({"presets": rows, "saving": {"folder": key, "files": files}}),
+                                                  encoding="utf-8")
         host = Host(self.home / "unit", simulated=True, local=True)
         host.ready.result(20)
         self.script = Scripted()
@@ -174,14 +178,31 @@ class Gallery:
             studio.put("b", Sound("Three scenes", named, {"kind": "designed"}))
 
         self.shoot("scenes", scenes)
+        self.shoot("scenes-editing", lambda: desk.edit_scene(studio.sound("b")))
+        def show_scene_blocks():
+            row = desk.scene_editor.winfo_children()[0]
+            toggle = next(child for child in row.winfo_children()
+                          if isinstance(child, tk.Label) and child.cget("text") == "Blocks")
+            toggle.event_generate("<ButtonRelease-1>")
+
+        self.shoot("scenes-switch-blocks", show_scene_blocks)
+        desk.edit_scene(studio.sound("b"))
         studio.undo()
+        studio.select("a")
+        self.panel("Chain")
+        self.shoot("panel-chain-reuse", self.reuse_block)
+        studio.select("b")
         studio.compare(False)                               # playing one sound again, as the desk rests
         from lab.desk.window import PANELS
 
         for name in PANELS:
             self.shoot(f"panel-{name.lower()}", lambda name=name: self.panel(name))
         self.shoot("panel-difference-measured", lambda: (self.panel("Difference"), desk.measure_difference()))
+        other = next(row for row in studio.recorded_phrases() if row["id"] != studio.phrase[0])
+        self.shoot("panel-difference-takes", lambda: desk.measure_difference(other))
         self.panel("Sounds")
+        self.shoot("panel-sounds-import", self.preset_import)
+        desk.toggle_preset_import()
         for kind in ("IRs", "Captures"):
             def show(kind=kind):
                 desk.sounds_kind = kind
@@ -194,6 +215,10 @@ class Gallery:
         self.panel("More")
         for title, name in TOOLS:
             self.shoot(f"tool-{name}", lambda name=name: opener(name)(desk))
+            if name == "controls":
+                self.shoot("tool-preset-versions", self.preset_versions)
+            if name == "soundcheck":
+                self.shoot("tool-rehearsal-check", self.rehearsal_check)
         desk.back()
         from lab.learner import screen as learning
 
@@ -204,6 +229,53 @@ class Gallery:
         self.kitchen()
         self.setlist()
         desk.close()
+
+    def reuse_block(self):
+        picker = self.desk.reuse_picker
+        picker.show(True)
+        self.root.update()
+        select = next(child for child in picker.winfo_children() if isinstance(child, tk.Listbox))
+        select.selection_set(1)
+        select.event_generate("<<ListboxSelect>>")
+
+    def preset_versions(self):
+        from lab.qc import sim, versions
+
+        preset = sim.SimUnit()._preset("Rehearsal", [(PLEXI, {}), (V30, {})])
+        preset.scene_labels[1] = "Solo"
+        versions.keep(self.home, preset, kind="import", schema="4.1")
+        tool = self.desk.hosted
+        tool.archives.show(True)
+        self.root.update()
+        tool.archive_box.selection_set(0)
+        tool.describe_archive()
+
+    def preset_import(self):
+        from lab.qc.sim import SimUnit
+
+        folder = self.home / "imports"
+        folder.mkdir(exist_ok=True)
+        preset = SimUnit()._preset("Rehearsal", [(PLEXI, {}), (V30, {})])
+        (folder / "Rehearsal.pb").write_bytes(preset.SerializeToString())
+        self.desk.toggle_preset_import()
+
+    def rehearsal_check(self):
+        from lab.qc import assets, rehearsal
+        from lab.sound.chain import Chain, Row
+
+        known = {"firmware": "4.1.1", "calibration": 96, "input": 1, "global_bypass_cab": [False] * 4,
+                 "global_bypass_ir": [False] * 4, "scene_block_bypass": "ALWAYS_OVERWRITE",
+                 "enable_dynamic_delay_compensation": True, "io": {}, "tempo": 120.}
+        current = {**known, "global_bypass_cab": [False, False, True, False]}
+        base = support.one_row(PLEXI, V30)
+        three = Chain((Row(), Row(), base.rows[0]), ("Verse", "Solo"))
+        ir = assets.Asset("ir", "CIR_aa", "Open Back")
+        missing = base.with_block(0, 1, assets.block_for(ir))
+        report = rehearsal.review(current, known, [("Opening song", three, None), ("Encore", missing, None)],
+                                  {"irs": [{"key": assets.IR_ROOT, "files": []}]})
+        tool = self.desk.hosted
+        tool.unit_part.show(True)
+        tool.show_rehearsal({**report, "cached": 3, "directory_problem": None, "accepted_problem": None}, "Rehearsal")
 
     def setlist(self):
         studio, sets = self.studio, self.studio.sets

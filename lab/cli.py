@@ -666,17 +666,11 @@ def qc_api(args):
     if args.operation == "catalog":
         return discovery.model_catalog()
     if args.operation == "preset-file":
-        folder = data_folder(args.simulated) if args.keep else None
-        result = discovery.preset_file(args.path, args.schema, keep_grid=folder)
-        if args.keep:
-            from lab.sound.chain import Chain
-            from lab.sound.sounds import Sound, Store
+        if not args.keep:
+            return discovery.preset_file(args.path, args.schema)
+        from lab.sound.sounds import Store
 
-            sound = Sound((result["name"] or args.path.stem)[:32], Chain.from_record(result["chain"]),
-                          {"kind": "imported", "schema": args.schema}, tags=["snapshot"])
-            Store(folder).save(sound)
-            result.update(sound=sound.id, kept="Sound in History. Preset metadata and external assets stay separate.")
-        return result
+        return discovery.keep_preset_file(args.path, args.schema, Store(data_folder(args.simulated)))
     if args.operation == "mcp":
         from lab.qc.mcp import server
 

@@ -32,6 +32,7 @@ from lab.sound.chain import Chain, Row, routed
 from lab.hearing import probe
 from lab.hearing.measure import SOFTER, heard
 from lab.qc.rig import USB
+from lab.qc.unit import Moved, Stopped
 
 TAIL = 1.5
 SOFT_TAIL = .5
@@ -75,12 +76,39 @@ def calibration(folder, firmware):
     return offset if isinstance(offset, int) and not isinstance(offset, bool) and offset >= 0 else None
 
 
-def calibrate(rig, audio, folder):
+def check_replay(unit, stop, *, scene=None):
+    """A replay must still be wanted and the unit must still be on the app's preset and scene."""
+    if stop is not None and stop.is_set():
+        raise Stopped("Stopped.")
+    unit.guard()
+    if scene is not None and unit.scene() != scene:
+        raise Moved("The selected scene changed on the Quad Cortex. Try the measurement again.")
+
+
+def replay_guarded(unit, audio, dry, *, tail, stop=None, scene=None):
+    check_replay(unit, stop, scene=scene)
+    returned = audio.reamp(dry, tail=tail, cancel=stop)
+    check_replay(unit, stop, scene=scene)
+    return returned
+
+
+def prepare_replay(rig, chain, *, knobs=None, stop=None):
+    """Prepare a silent USB replay with the built values and the original sound's routing."""
+    check_replay(rig.unit, stop)
+    _, held = rig.ready(chain, stop=stop, background=True)
+    if knobs:
+        from lab.sound.knobs import apply
+
+        held = apply(held, knobs)
+    check_replay(rig.unit, stop)
+    rig.connect(held, routed(chain, *USB).routes)
+
+
+def calibrate(rig, audio, folder, *, stop=None):
     """Measure the round trip through an empty row and keep it. Returns the delay in samples."""
     empty = Chain((Row(),))
-    slot, held = rig.ready(empty)
-    rig.connect(held, [USB, (0, 0), (0, 0), (0, 0)])
-    delays = [onset(audio.reamp(click(), tail=.3)) for _ in range(3)]
+    prepare_replay(rig, empty, stop=stop)
+    delays = [onset(replay_guarded(rig.unit, audio, click(), tail=.3, stop=stop)) for _ in range(3)]
     if max(delays) - min(delays) > 2:
         raise RuntimeError(f"The round trip was not steady: {delays} samples.")
     offset = sorted(delays)[1]
@@ -91,7 +119,13 @@ def calibrate(rig, audio, folder):
     return offset
 
 
-def _fall_silent(audio, ending, reference, stop, under_db=RINGS_ABOVE_DB):
+def replay_has_decayed(raw, phrase_end):
+    """Has the return stayed below the silence floor for the last tenth of a second after the phrase?"""
+    last = round(.1 * RATE)
+    return len(raw) - phrase_end >= last and _peak(raw[-last:]) < SILENT / 100
+
+
+def _fall_silent(replay, ending, reference, under_db=RINGS_ABOVE_DB):
     """Give the chain time to stop ringing. `ending` is the end of the last return and `reference` the phrase's
     peak in it. Silence is sent, a second at a time, until the return is `under_db` under the reference, or is
     no longer falling (it is the chain's noise, not a tail), or MOST_WAIT_S has passed. Returns the seconds
@@ -100,7 +134,7 @@ def _fall_silent(audio, ending, reference, stop, under_db=RINGS_ABOVE_DB):
     floor = max(reference * 10 ** (under_db / 20), SILENT / 100)
     level, waited = _peak(ending[-last:]), 0.
     while level > floor and waited < MOST_WAIT_S:
-        returned = audio.reamp(np.zeros((RATE, 1), dtype=np.float32), tail=0., cancel=stop)
+        returned = replay(np.zeros((RATE, 1), dtype=np.float32), tail=0.)
         waited += 1.
         now = _peak(returned[-last:])
         if now > level * 10 ** (-3 / 20):      # not even 3 dB lower after a second: steady noise
@@ -109,39 +143,35 @@ def _fall_silent(audio, ending, reference, stop, under_db=RINGS_ABOVE_DB):
     return waited
 
 
-def listen(rig, audio, chain, dry, offset, *, stop=None, scene=0):
+def listen(rig, audio, chain, dry, offset, *, stop=None, scene=0, knobs=None):
     """What `chain` does to the mono phrase `dry` in `scene`, and what test signals show of it (`measure.Heard`)."""
-    slot, held = rig.ready(chain, stop=stop)
-    if scene and chain.scenes_in_use() > 1:
-        rig.unit.select_scene(scene)        # recalling starts at the first scene
-    # The chain's own routing, fed from the computer and returned to it: a preset spread over several rows is
-    # heard whole.
-    held = rig.connect(held, routed(chain, *USB).routes)
-    rig.unit.guard()
-    raw = audio.reamp(dry, tail=TAIL, cancel=stop)
+    prepare_replay(rig, chain, knobs=knobs, stop=stop)
+    check_replay(rig.unit, stop)
+    if scene is not None and rig.unit.scene() != scene:
+        rig.unit.select_scene(scene)
+
+    def replay(samples, *, tail):
+        return replay_guarded(rig.unit, audio, samples, tail=tail, stop=stop, scene=scene)
+
+    raw = replay(dry, tail=TAIL)
     loud = raw[offset:offset + len(dry)]
     tail = raw[offset + len(dry):]
-    rig.unit.guard()
     if len(loud) < len(dry):
         raise RuntimeError("The unit returned less audio than was sent.")
     usable(loud, "the phrase")
-    _fall_silent(audio, raw, _peak(loud), stop)
-    rig.unit.guard()
-    raw = audio.reamp(dry * SOFTER, tail=SOFT_TAIL, cancel=stop)
+    _fall_silent(replay, raw, _peak(loud))
+    raw = replay(dry * SOFTER, tail=SOFT_TAIL)
     soft = raw[offset:offset + len(dry)]
-    rig.unit.guard()
     if len(soft) < len(dry):
         raise RuntimeError("The unit returned less audio than was sent.")
     # The phrase came through and the softer one did not: a gate closed on it. That is a finding, not a fault.
     soft_gated = _peak(soft) < SILENT
     if not soft_gated:
         usable(soft, "the softer phrase")
-    _fall_silent(audio, raw, _peak(loud), stop, RINGS_ABOVE_CLICK_DB)
-    rig.unit.guard()
+    _fall_silent(replay, raw, _peak(loud), RINGS_ABOVE_CLICK_DB)
     # Test signals at the level of a firmly held note in this phrase: distortion and the rest, measured directly.
     tones = probe.test_signal(probe.held_note_peak(dry))
-    returned = audio.reamp(tones, tail=.2, cancel=stop)[offset:offset + len(tones)]
-    rig.unit.guard()
+    returned = replay(tones, tail=.2)[offset:offset + len(tones)]
     if len(returned) < len(tones):
         raise RuntimeError("The unit returned less audio than was sent.")
     usable(returned, "the test tones")

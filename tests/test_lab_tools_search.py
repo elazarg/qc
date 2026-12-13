@@ -91,6 +91,38 @@ class SearchTest(unittest.TestCase):
         self.assertNotEqual(search.entry(plain)["digest"], search.entry(turned)["digest"])
         self.assertEqual(search.entry(plain)["digest"], plain.chain.digest())
 
+    def test_matching_needs_the_same_routes_loop_knobs_calibration_and_rehearsal_setup(self):
+        from types import SimpleNamespace
+
+        sound = Sound("Plexi", chain(PLEXI, V30), {"kind": "designed"})
+        context = {"firmware": "4.1.1", "cab_bypass": {"1": False}}
+        loop = "guitar@0-1000"
+        studio = SimpleNamespace(ear=SimpleNamespace(measurement_context=lambda *_: context.copy()),
+                                 phrase_key=lambda: loop)
+        key, _ = search.cached_description({}, sound, studio)
+        cache = {key: {"calibration": 84}}
+        context["calibration"] = 84
+
+        def hit():
+            return search.cached_description(cache, sound, studio)[1]
+
+        self.assertIsNotNone(hit())
+        context["calibration"] = 95
+        self.assertIsNone(hit())
+        context["calibration"] = 84
+        context["cab_bypass"]["1"] = True
+        self.assertIsNone(hit())
+        context["cab_bypass"]["1"] = False
+        loop = "guitar@1000-2000"
+        self.assertIsNone(hit())
+        loop = "guitar@0-1000"
+        sound.knobs = {"brightness": .5}
+        self.assertIsNone(hit())
+        sound.knobs = {}
+        self.assertIsNotNone(hit())
+        sound.chain = sound.chain.with_routes([(0, 0)] * 4)
+        self.assertIsNone(hit())
+
     def test_the_narrowest_scope_is_the_default(self):
         self.assertEqual(search.SCOPES[0], "The last 20")
         self.assertEqual(search.SCOPES[-1], "Every sound")
@@ -130,6 +162,18 @@ class OnTheUnitTest(unittest.TestCase):
         device = SimUnit(refuse=lambda grid, model_id: model_id == HIWATT)
         unit = Unit(device, settle=.05, sleep=lambda seconds: None)
         return Engine(unit, Slots(unit, Path(folder)), SimAudio(device))
+
+    def test_a_damaged_tone_cache_is_left_alone_before_rendering(self):
+        with TemporaryDirectory() as folder:
+            engine = self.refusing_engine(folder)
+            try:
+                path = Path(folder) / search.CACHE
+                path.write_bytes(b"{")
+                with self.assertRaisesRegex(OSError, "left alone"):
+                    search.describe_sounds(engine, {"first": chain(PLEXI, V30)}, phrase())
+                self.assertEqual(path.read_bytes(), b"{")
+            finally:
+                engine.close()
 
     def test_one_sound_the_unit_will_not_build_costs_nothing_already_described(self):
         # Regression: one such sound ended the batch with nothing kept, every time it was tried.

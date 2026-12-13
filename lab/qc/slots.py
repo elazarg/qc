@@ -26,6 +26,7 @@ import json
 from pathlib import Path
 
 from lab.qc.unit import Moved, same_slot
+from lab.sound.grid import fingerprint
 from lab.sound.sounds import write_whole
 
 MY_PRESETS = "/media/p4/Presets/My Presets"
@@ -53,6 +54,22 @@ def cache_name(digest):
     return f"{CACHE_PREFIX}{digest[:12]}"
 
 
+def saving_layout(listing):
+    """Read a complete destination table. A missing, unnamed or read-only file cannot be replaced."""
+    found = [row for row in listing.get("presets", [])
+             if row.get("name", "").casefold() == TONE_LAB_NAME.casefold() and not row.get("is_factory")]
+    if len(found) != 1:
+        raise RuntimeError("The Quad Cortex did not list one Tone Lab setlist.")
+    folder = found[0]
+    files = folder.get("files", [])
+    if (len(files) != 256 or [row.get("index") for row in files] != list(range(256))
+            or folder.get("is_readonly") or folder.get("is_downloads") or folder.get("is_plugin")):
+        raise RuntimeError("The Quad Cortex listed the writable Tone Lab setlist incompletely.")
+    return folder["key"], {i: (files[i].get("name") or "", bool(files[i].get("is_readonly")
+                                                                or (files[i].get("key") and not files[i].get("name"))))
+                           for i in range(min(CACHE_SLOTS))}
+
+
 class Slots:
     """The app's slots on one unit, and the record of what is cached in them."""
 
@@ -64,24 +81,32 @@ class Slots:
         self.index_file = self.folder / "cache.json"
         self.marker = self.folder / "borrowed.json"
         self.directory = None
+        self.listing = None
         self.tone_lab = None
 
     # ---- the directory ----
 
-    def refresh(self):
+    def refresh(self, listing=None):
         """Read the unit's directory, and find the Tone Lab setlist."""
-        listing = self.unit.device.list_directory()
+        if listing is None:
+            listing = self.unit.device.list_directory()
+        self.listing = listing
         self.directory = {row["key"]: row for row in listing.get("presets", [])}
         found = [row for row in self.directory.values()
                  if row.get("name", "").casefold() == TONE_LAB_NAME.casefold() and not row.get("is_factory")]
         if len(found) != 1:
+            self.tone_lab = None
             raise RuntimeError(f'Create a setlist named "{TONE_LAB_NAME}" on the Quad Cortex. The app keeps its '
                                "sounds there.")
         self.tone_lab = found[0]["key"]
         files = {row["index"]: row.get("name") for row in found[0].get("files", [])}
         self.cache_keys = frozenset(key for key, entry in self.index().items()
-                                    if files.get(entry["position"]) == cache_name(key))
+                                    if files.get(entry["position"]) == cache_name(key) and entry.get("grid")
+                                    and entry.get("firmware") == self.unit.firmware)
         return self.directory
+
+    def saving_slots(self):
+        return saving_layout(self.listing)[1]
 
     def held(self, slot):
         """The name the directory shows in a slot, or "" for an empty one."""
@@ -121,11 +146,19 @@ class Slots:
     def free_for_saving(self):
         """The lowest empty slot of the Tone Lab setlist below the cache."""
         self.refresh()
-        for position in range(min(CACHE_SLOTS)):
+        selected = self.unit.position()
+        for position, (name, locked) in self.saving_slots().items():
             slot = self.tone_lab_slot(position)
-            if not self.held(slot):
+            if not name and not locked and not same_slot(slot, selected):
                 return slot
         raise RuntimeError('The "Tone Lab" setlist is full.')
+
+    def claim_save(self, slot):
+        if slot.get("folder_key") != self.tone_lab or slot.get("position") not in range(min(CACHE_SLOTS)):
+            raise NotOurs("The Tone Lab setlist changed. Check the set and try again.")
+        name, locked = self.saving_slots()[slot["position"]]
+        if name or locked or same_slot(slot, self.unit.position()):
+            raise NotOurs(f"Tone Lab {slot['position'] + 1} is occupied, locked or selected. It was left alone.")
 
     # ---- the cache ----
 
@@ -154,6 +187,11 @@ class Slots:
     def place_for(self, digest):
         """A cache slot for a new chain: an empty one, or the one used longest ago."""
         index = self.index()
+        # An older index without a verified grid still identifies the app's own slot.
+        if digest in index:
+            previous = self.tone_lab_slot(index[digest]["position"])
+            if self.held(previous) == cache_name(digest):
+                return previous
         taken = {entry["position"]: key for key, entry in index.items()}
         for position in CACHE_SLOTS:
             held = self.held(self.tone_lab_slot(position))
@@ -166,9 +204,16 @@ class Slots:
             raise RuntimeError("No cache slot is free: the Tone Lab setlist's last slots hold other presets.")
         return self.tone_lab_slot(index[oldest]["position"])
 
+    def verified_grid(self, digest):
+        """A matching TL name alone cannot detect changes outside the editable chain."""
+        entry = self.index().get(digest, {})
+        return (self.unit.recalled_preset is not None and entry.get("firmware") == self.unit.firmware
+                and entry.get("grid") == fingerprint(self.unit.recalled_preset))
+
     def remember(self, digest, slot):
         index = {key: entry for key, entry in self.index().items() if entry["position"] != slot["position"]}
-        index[digest] = {"position": slot["position"], "used": datetime.now(timezone.utc).isoformat()}
+        index[digest] = {"position": slot["position"], "used": datetime.now(timezone.utc).isoformat(),
+                         "firmware": self.unit.firmware, "grid": fingerprint(self.unit.recalled_preset)}
         self._write_index(index)
         self.cache_keys = self.cache_keys.union((digest,))
 
@@ -191,11 +236,11 @@ class Slots:
         write_whole(self.marker, json.dumps(record))
         return record
 
-    def may_leave(self):
+    def may_leave(self, *, directory_checked=False):
         """Refuse to move away from a preset with unsaved edits, or whose state the unit did not tell: recalling
         another preset would discard them. Only the app's working slots are left whatever their state (their
         edits are the app's own); a saved preset, the player's or one in the Tone Lab setlist, is checked."""
-        if self.scratch(self.unit.position(), fresh=True):
+        if self.scratch(self.unit.position(), fresh=not directory_checked):
             return
         if self.unit.dirty() is not False:
             raise Unsaved(UNSAVED)
@@ -250,8 +295,17 @@ class Slots:
                 self.refresh()
             except RuntimeError:
                 pass
-        self.give_back(record)
+        self.give_back(record, also=record.get("visited"))
         return record
+
+    def note_visit(self, slot):
+        """Remember a saved slot the app may select so a restart can return the borrowed preset."""
+        try:
+            record = json.loads(self.marker.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        record["visited"] = slot
+        write_whole(self.marker, json.dumps(record))
 
     @contextmanager
     def borrowed(self):

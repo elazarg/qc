@@ -28,10 +28,10 @@ How a block binds one (the device library's `set_ir` and `set_capture`):
   the name after it is the unit's to fill in, so only the key is compared.
 """
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import json
-import os
 from pathlib import Path
 import re
 
@@ -39,6 +39,7 @@ from lab.sound import catalog
 from lab import knowledge
 from lab.sound.chain import Block
 from lab.qc.unit import Stopped
+from lab.sound.sounds import write_whole
 
 FILE = "assets.json"
 IR_KEY = re.compile(r"CIR_[0-9a-f]+", re.IGNORECASE)
@@ -121,18 +122,26 @@ def listing(engine, *, stop=None, folder=None):
     if stop is not None and stop.is_set():
         raise Stopped("Stopped.")
     device = engine.unit.device
-    found = device.list_directory()
-    roots = {folder_.get("key") for part in ("irs", "captures") for folder_ in (found or {}).get(part, [])}
-    if not found or not roots & {IR_ROOT, CAPTURE_ROOT}:
+    return remember_listing(device.list_directory(), getattr(device, "firmware", None), folder=folder)
+
+
+def remember_listing(found, firmware, *, folder=None, complete=False):
+    """Keep asset records from an existing directory read. A shared read requires both complete roots."""
+    found = found or {}
+    parts = (("irs", IR_ROOT), ("captures", CAPTURE_ROOT))
+    if complete:
+        if not all(any(row.get("key") == root and isinstance(row.get("files"), list) for row in found.get(part, []))
+                   for part, root in parts):
+            return None
+    elif not any(row.get("key") in (IR_ROOT, CAPTURE_ROOT) for part, _ in parts for row in found.get(part, [])):
         raise RuntimeError("The Quad Cortex did not list its IRs and captures. Those read before were kept.")
     records = [asset.to_record() for asset in from_listing(found)]
     path = _path(folder)
+    if path.exists() and cached(folder) is None:
+        raise OSError("The asset cache could not be read. It was left alone.")
     path.parent.mkdir(parents=True, exist_ok=True)
-    spare = path.with_suffix(".tmp")
-    spare.write_text(json.dumps({"read": datetime.now(timezone.utc).isoformat(),
-                                 "firmware": getattr(device, "firmware", None), "assets": records}, indent=1),
-                     encoding="utf-8")
-    os.replace(spare, path)
+    write_whole(path, json.dumps({"read": datetime.now(timezone.utc).isoformat(),
+                                 "firmware": firmware, "assets": records}, indent=1))
     return records
 
 
@@ -140,7 +149,8 @@ def cached(folder=None):
     """The assets from the last read, or None when none has been read. `folder` defaults to the app's home."""
     try:
         record = json.loads(_path(folder).read_text(encoding="utf-8"))
-        return [Asset.from_record(item) for item in record["assets"]]
+        rows = record["assets"]
+        return [Asset.from_record(item) for item in rows] if isinstance(rows, list) else None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
@@ -186,48 +196,64 @@ def preferred_ir(known):
                default=None)
 
 
-def bound(block, known=()):
-    """The asset a block holds, or None. `known` are assets read from the unit, for their names and sources."""
-    if block is None:
-        return None
-    by_key = {asset.key.casefold(): asset for asset in known}
+def key_index(known):
+    """Look up the unit's assets by key, reusing an index already built for the same scan."""
+    return known if isinstance(known, Mapping) else {asset.key.casefold(): asset for asset in known}
+
+
+def _bound(block, by_key, scene):
     if block.model in IR_MODELS:
-        key = block.get(IR_PATH)
+        key = block.get(IR_PATH, scene)
         if isinstance(key, str) and IR_KEY.fullmatch(key):
-            name = block.get(IR_NAME)
+            name = block.get(IR_NAME, scene)
             return by_key.get(key.casefold()) or Asset("ir", key, name if isinstance(name, str) else "")
     if block.model in CAPTURE_MODELS_SET:
-        text = block.get(CAPTURE_FILE)
+        text = block.get(CAPTURE_FILE, scene)
         if isinstance(text, str) and CAPTURE_KEY.fullmatch(text[:64]):
-            version = 1 if block.model == CAPTURE_VERSIONS[1] else 2
+            version = next(number for number, model in CAPTURE_VERSIONS.items() if model == block.model)
             found = by_key.get(text[:64].casefold())
             return replace(found, capture_version=version) if found else Asset("capture", text[:64], text[64:],
                                                                                "user", version)
     return None
 
 
-def references(block, known=()):
-    """Assets used by a block, including both stock-cab microphone slots across scenes."""
-    if block.info and block.info.is_stock_cab:
-        by_key = {asset.key.casefold(): asset for asset in known}
-        found = {}
-        for index, label in catalog.CAB_IR_SLOTS:
-            for scene in range(8):
-                key = block.get(index, scene)
-                if isinstance(key, str) and IR_KEY.fullmatch(key):
-                    name = block.get(label, scene)
-                    found[key.casefold()] = by_key.get(key.casefold()) or Asset(
-                        "ir", key, name if isinstance(name, str) else "")
-        return list(found.values())
-    asset = bound(block, known)
-    found = [asset] if asset else []
-    if block.model == IR_STEREO:
-        key = block.get(IR_RIGHT_PATH)
-        if isinstance(key, str) and IR_KEY.fullmatch(key) and not any(
-                item.key.casefold() == key.casefold() for item in found):
-            found.append(next((item for item in known if item.key.casefold() == key.casefold()),
-                              Asset("ir", key, block.get(IR_RIGHT_NAME) or "")))
-    return found
+def bound(block, known=(), *, scene=0):
+    """The primary asset a loader or capture holds. `known` supplies names and sources."""
+    if block is None or (block.model not in IR_MODELS and block.model not in CAPTURE_MODELS_SET):
+        return None
+    return _bound(block, key_index(known), scene)
+
+
+def references(block, known=(), *, scene=None):
+    """Assets used by a block in one scene or in all eight, including both cab mics or stereo loader slots."""
+    direct = block.model in IR_MODELS or block.model in CAPTURE_MODELS_SET
+    info = block.info if not direct else None
+    if not direct and not (info and info.is_stock_cab):
+        return []
+    paths = catalog.CAB_IR_SLOTS if not direct else ((IR_RIGHT_PATH, IR_RIGHT_NAME),) if block.model == IR_STEREO else ()
+    by_key = key_index(known)
+    if scene is None:
+        binding_params = {index for path in paths for index in path}
+        if block.model in IR_MODELS:
+            binding_params.update((IR_PATH, IR_NAME))
+        elif block.model in CAPTURE_MODELS_SET:
+            binding_params.add(CAPTURE_FILE)
+        varying = any(index in binding_params and isinstance(value, tuple) for index, value in block.params)
+        scenes = range(8) if varying else (0,)
+    else:
+        scenes = (scene,)
+    found = {}
+    for index in scenes:
+        asset = _bound(block, by_key, index) if direct else None
+        if asset:
+            found[asset.key.casefold()] = asset
+        for path, label in paths:
+            key = block.get(path, index)
+            if isinstance(key, str) and IR_KEY.fullmatch(key):
+                name = block.get(label, index)
+                found[key.casefold()] = by_key.get(key.casefold()) or Asset(
+                    "ir", key, name if isinstance(name, str) else "")
+    return list(found.values())
 
 
 # ---- Putting one into a sound ----

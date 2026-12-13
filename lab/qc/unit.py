@@ -153,8 +153,9 @@ class Unit:
 
     # ---- moving between presets ----
 
-    def guard(self):
-        if self.slot is not None and not same_slot(self.position(), self.slot):
+    def guard(self, expected=None):
+        expected = self.slot if expected is None else expected
+        if expected is not None and not same_slot(self.position(), expected):
             raise Moved("The selected preset changed on the Quad Cortex. Nothing more was written to it.")
 
     @property
@@ -194,28 +195,36 @@ class Unit:
         None means the ordinary builder should run. Once the update is sent
         an uncertain result stops the job before any input or save.
         """
-        from lab.qc import assemble, native
+        from lab.qc import assemble, native, trace
         from lab.qc.slots import BUILD, BUILD_NAME
+
+        def ordinary(reason):
+            path = "native unavailable" if wanted.native_only else "ordinary"
+            trace.event(self.device, "build", path=path, reasons=[reason])
+            return None
 
         if not same_slot(self.slot, BUILD):
             raise Moved("The Tone Lab build slot is no longer selected.")
         build_name = slots.held(BUILD)
         if not build_name:
-            return None
+            return ordinary("build slot has no template")
         if build_name != BUILD_NAME or self.recalled_name != BUILD_NAME:
             raise Moved("The preset in the Tone Lab build slot changed.")
         if self.firmware != native.FIRMWARE:
-            return None
+            return ordinary("working-grid update unavailable on this firmware")
         base = self.recalled_preset
         source = native.read(slots.folder, key)
+        reasons = []
         if source is not None:
             target = native.on_build(source, base, wanted)
             if target is None:
-                return None
-        elif assemble.eligible(base, wanted):
-            target = assemble.generate(slots.folder, base, wanted)
+                return ordinary("native grid does not match the disconnected build")
+            path = "native"
+        elif not wanted.native_only and assemble.eligible(base, wanted):
+            target = assemble.generate(slots.folder, base, wanted, decline=reasons.append)
+            path = "generated"
         else:
-            return None
+            return ordinary("original grid unavailable" if wanted.native_only else "unsupported sound or build grid")
         if self._preset() != base:
             raise Moved("Could not confirm the Tone Lab build slot.")
         current = from_preset(base)
@@ -230,10 +239,17 @@ class Unit:
             # A few isolated edits cost less than a complete transfer.
             writes = plan_values(current, wanted) + plan_levels(current, wanted) + plan_routes(current, wanted)
             if len(writes) >= 5:
-                target = assemble.generate(slots.folder, placed, wanted, placed=True)
+                target = assemble.generate(slots.folder, placed, wanted, placed=True, decline=reasons.append)
+            else:
+                reasons.append("incremental edits cost less after placement")
             if target is None:
-                return self.apply(wanted, current=current, stop=stop)
-        return self._replace_grid(target, stop)
+                result = self.apply(wanted, current=current, stop=stop)
+                trace.event(self.device, "build", path="ordinary after placement", reasons=reasons)
+                return result
+            path = "generated after placement"
+        result = self._replace_grid(target, stop)
+        trace.event(self.device, "build", path=path, reasons=reasons)
+        return result
 
     def _new_layout(self, silent, wanted, stop):
         """Let the unit place unfamiliar rows. Confirm a clear grid before learning any defaults."""
@@ -272,12 +288,22 @@ class Unit:
         # A design leaves most controls unspecified. Keep the actual defaults for Shape and saving.
         return from_preset(target)
 
-    def store(self, slot, name):
+    def store(self, slot, name, *, before_write=None):
         """Save the working preset into a slot under a name, and confirm it by recalling it."""
         if not name.strip() or len(name) > 24 or any(c in name for c in '\\/:*?"<>|\r\n'):
             raise ValueError("A preset name is up to 24 characters without file path punctuation.")
         self.guard()
-        built = self.read()
+        if before_write is None:
+            built = self.read()
+        else:
+            preset = self._preset()
+            if preset is None:
+                raise Mismatch("The playable preset could not be read before saving.")
+            built = from_preset(preset)
+            before_write(preset)
+            self.guard()
+            if self._preset() != preset:
+                raise Moved("The playable preset changed before the file command.")
         self.guard()
         self.device.write_preset_file(slot["folder_key"], slot["position"], name)
         self.until(lambda: same_slot(self.position(), slot), "the saved preset selected")
@@ -285,6 +311,8 @@ class Unit:
         if self.recalled_name != name:
             raise Mismatch("The saved preset came back under a different name.")
         wrong = differences(stored, built)
+        if built.source_grid != stored.source_grid:
+            wrong.append("the native grid changed")
         if wrong:
             raise Mismatch("The saved preset did not match what was built: " + "; ".join(wrong[:3]))
         self.slot = slot
@@ -373,6 +401,36 @@ class Unit:
                               "Remove a block or choose a lighter one.") from None
             raise
 
+    def check_scene_support(self, wanted, current=None):
+        """Decline unverified scene edits before changing a grid. Existing values may stay in place."""
+        for r, row in enumerate(wanted.rows):
+            before = current.rows[r] if current else None
+            if not row.split:
+                continue
+            for field in ("mixer", "splitter"):
+                held = dict(getattr(before, field)) if before and before.split == row.split else {}
+                for index, value in getattr(row, field):
+                    old = held.get(index)
+                    if old is not None and (not isinstance(value, tuple) or isinstance(old, tuple)) and same(old, value):
+                        continue
+                    values = value if isinstance(value, tuple) else (value,)
+                    if any(isinstance(item, str) for item in values) or (
+                            (isinstance(old, tuple) or isinstance(value, tuple)) and
+                            not getattr(self.device, "supports_split_scene_writes", False)):
+                        raise Refused(f"The {field} on row {r + 1} has values Tone Lab cannot write. "
+                                      "Edit it in Cortex Control.")
+        if getattr(self.device, "supports_scene_selectors", False):
+            return
+        for r, column, block in wanted.blocks:
+            before = current.block(r, column) if current else None
+            held = before.values if before and before.model == block.model else {}
+            for index, value in block.params:
+                old = held.get(index)
+                if old != value and any(isinstance(items, tuple) and any(isinstance(item, str) for item in items)
+                                        for items in (old, value)):
+                    raise Refused(f"{block.name} on row {r + 1} changes a selector by scene. "
+                                  "Edit it in Cortex Control.")
+
     def apply(self, wanted, *, stop=None, sounding=(), fresh=False, current=None, preserve_scene=False):
         """Make the unit hold `wanted`, and return what it holds afterwards.
 
@@ -384,6 +442,7 @@ class Unit:
         """
         wanted = bounded(wanted)
         current = self.read() if current is None else current
+        self.check_scene_support(wanted, None if fresh else current)
         structure = plan_structure(current, wanted, sounding=sounding, fresh=fresh)
         self.run(structure, stop)
         if fresh:

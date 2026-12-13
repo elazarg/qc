@@ -21,6 +21,15 @@ from support import DELAY, chain, host, phrase  # noqa: E402
 
 
 class FieldTest(unittest.TestCase):
+    def test_the_check_uses_another_take_of_this_instrument_and_prefers_the_same_gesture(self):
+        current = {"id": "1", "instrument": "G", "setting": "Neck", "gesture": "riff"}
+        other = {**current, "id": "2", "setting": "Bridge"}
+        takes = [{**other, "id": "3", "instrument": "Bass"}, {**other, "id": "4", "gesture": "chord"},
+                 current, other]
+        self.assertEqual(field.another_take(takes, "1", "G"), other)
+        self.assertIsNone(field.another_take(takes, "1", "Bass"))
+        self.assertIsNone(field.another_take([current], "1", "G"))
+
     def test_the_centre_restores_the_anchor_and_the_axes_move_separately(self):
         plane = field.PLANES["Gain & color"]
         anchor = {"jazz": .35, "drive": -.1, "attack": .4}

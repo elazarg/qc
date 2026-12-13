@@ -33,9 +33,9 @@ from weakref import WeakKeyDictionary
 import numpy as np
 
 from lab.hearing.audio import RATE
-from lab.sound.chain import routed
+from lab.hearing.listen import check_replay, prepare_replay, replay_guarded, replay_has_decayed
+from lab.sound import catalog
 from lab.qc.library import SCENES as SCENE_LETTERS   # "ABCDEFGH": the one place the scene letters are spelled
-from lab.qc.rig import USB
 from lab.qc.unit import Stopped
 from lab.desk.hints import hint
 from lab.desk.theme import ACCENT, CHOSEN, DIM, FONT, INK, PAPER, RULE, SOFT, SUBTLE, TILE, WHITE
@@ -49,32 +49,60 @@ def render(engine, chain, dry, *, scene=None, tail=1., stop=None, knobs=None, in
     Silent in the room: the chain is fed from the computer and returned to it. Whatever the desk was playing
     stops, and the desk shows its sounds again the next time it plays.
     """
+    return render_scenes(engine, chain, dry, (scene,), tail=tail, stop=stop, knobs=knobs, interrupt=interrupt)[0]
+
+
+def _can_reuse_scene_state(chain):
+    """Keep a prepared grid only for models whose returns can settle within a replay's tail."""
+    families = {"Guitar Overdrive", "Bass Overdrive", "Guitar Amplifier", "Bass Amplifier", "Equalizer",
+                *catalog.CAB_LAYOUTS}
+    # Time-based effects can have gaps between repeats, and modulation or performance assignments can
+    # change the next return even after the previous one is quiet. Recall these sounds for every scene.
+    if chain.performance_controls:
+        return False
+    for _, _, block in chain.blocks:
+        model = block.info
+        if block.model != catalog.GAIN_BLOCK and (model is None or model.plugin or model.category not in families):
+            return False
+    return True
+
+
+def render_scenes(engine, chain, dry, scenes, *, tail=1., stop=None, knobs=None, interrupt=False):
+    """Render the same sound in the given scene order, reusing its preparation when the return is quiet."""
+    check_replay(engine.unit, stop)
     channel = engine._dry() if interrupt else None
     engine.quiet()
-    if engine.offset is None:
-        engine.measure_round_trip()
+    engine.shown = None
     try:
-        slot, held = engine.rig.ready(chain, stop=stop)
-        if knobs:
-            from lab.sound.knobs import apply
-
-            held = apply(held, knobs)
-        engine.rig.connect(held, routed(chain, *USB).routes)
-        if scene is not None and engine.unit.scene() != scene:
-            engine.unit.select_scene(scene)
-        engine.unit.guard()
-        # A little more than the tail asked for, so that the round trip's delay can be taken off.
+        if engine.offset is None:
+            engine.measure_round_trip(stop=stop)
         engine.audio.interrupt = channel
-        raw = engine.audio.reamp(np.asarray(dry, dtype=np.float32), tail=tail + .3, cancel=stop)
-        engine.unit.guard()
+        dry = np.asarray(dry, dtype=np.float32)
+        reuse = len(scenes) > 1 and _can_reuse_scene_state(chain)
+        found, prepared, previous = [], False, None
+        for scene in scenes:
+            check_replay(engine.unit, stop, scene=previous)
+            if not prepared:
+                if engine.connected:
+                    engine.quiet()
+                engine.connected = True
+                prepare_replay(engine.rig, chain, knobs=knobs, stop=stop)
+            check_replay(engine.unit, stop)
+            if scene is not None and engine.unit.scene() != scene:
+                engine.unit.select_scene(scene)
+            # Leave a little more time than the requested tail to trim off the round-trip delay.
+            raw = replay_guarded(engine.unit, engine.audio, dry, tail=tail + .3, stop=stop, scene=scene)
+            offset = engine.offset
+            returned = np.asarray(raw[offset:offset + len(dry) + round(tail * RATE)], dtype=np.float32)
+            if len(returned) < len(dry):
+                raise RuntimeError("The unit returned less audio than was sent.")
+            found.append(returned)
+            prepared = reuse and replay_has_decayed(raw, offset + len(dry))
+            previous = scene
+        return found
     finally:
         engine.audio.interrupt = None
-        engine.shown = None
-    wanted = len(dry) + round(tail * RATE)
-    returned = np.asarray(raw[engine.offset:engine.offset + wanted], dtype=np.float32)
-    if len(returned) < len(dry):
-        raise RuntimeError("The unit returned less audio than was sent.")
-    return returned
+        engine.quiet()
 
 
 def render_many(engine, items, dry, *, tail=1., stop=None):
@@ -396,11 +424,12 @@ def usual_folders(kind, folder):
     first, then the player's own folders.
 
     "wav": recordings (the app's renders, and Downloads and Music); "pod": POD Go backups (where POD Go Edit
-    writes them); "spotify": account exports (Downloads).
+    writes them); "preset": exported Quad Cortex presets; "spotify": account exports (Downloads).
     """
     home, data = player_home(), Path(folder)
     return {"wav": [data / "imports", data / "renders", home / "Downloads", home / "Music"],
             "pod": [home / "Documents" / "Line 6" / "POD Go" / "Backups", data / "imports", home / "Downloads"],
+            "preset": [data / "imports", home / "Downloads"],
             "spotify": [data / "imports", home / "Downloads"]}[kind]
 
 
@@ -505,7 +534,7 @@ class FileChoice(tk.Frame):
         self.choose([path] if self.several else path)
 
 
-def disclosure(parent, title, *, opened=False, note=""):
+def disclosure(parent, title, *, opened=False, note="", on_open=None):
     """A part shown on request, in place: a line to click, and the frame it shows and hides. `note` (what the
     part is for) is behind a "?" beside the line, `content.hint`."""
     content = tk.Frame(parent, bg=parent["bg"])
@@ -519,6 +548,8 @@ def disclosure(parent, title, *, opened=False, note=""):
     def show(wanted):
         if wanted:
             content.pack(fill="x", pady=(4, 6), after=line)
+            if on_open is not None:
+                on_open()
         else:
             content.pack_forget()
         control.configure(text=f"{title} {'▴' if wanted else '▾'}")

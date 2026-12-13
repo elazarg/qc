@@ -35,6 +35,7 @@ import json
 import struct
 
 from lab.sound import catalog
+from lab.sound.grid import source_key
 
 ROWS, COLUMNS, SCENES = 4, 8, 8
 TOLERANCE = .006        # stored values within this of each other are the same (the unit rounds to about 1/256)
@@ -83,6 +84,13 @@ def agrees(model, index, have, want):
 
 def in_scene(value, scene):
     return value[scene] if isinstance(value, tuple) else value
+
+
+def at_scene(value, scene, new):
+    """Change one scene, carrying a shared value across to the other scenes."""
+    if in_scene(value, scene) == new:
+        return value
+    return tuple(new if index == scene else in_scene(value, index) for index in range(SCENES))
 
 
 @dataclass(frozen=True)
@@ -199,6 +207,8 @@ class Row:
 class Chain:
     rows: tuple = field(default_factory=lambda: (Row(),) * ROWS)
     labels: tuple = ("",) * SCENES
+    source_grid: str = ""       # retained controls beyond the rows, when read from a complete QC grid
+    native_only: bool = False   # requires the original grid to preserve controls we cannot reconstruct
 
     def __post_init__(self):
         rows = tuple(self.rows) + (Row(),) * (ROWS - len(self.rows))
@@ -244,23 +254,30 @@ class Chain:
     def scenes_in_use(self):
         """How many scenes make a difference: the named ones, or up to the last scene where a value or a
         block's switching differs from scene A. 0 for one sound."""
-        last = 0
-        for row in self.rows:
-            for _, values in row.output + row.splitter + row.mixer:
-                if isinstance(values, tuple):
-                    for scene, value in enumerate(values):
-                        if not same(value, values[0]):
-                            last = max(last, scene)
+        controls = [value for row in self.rows for _, value in row.output + row.splitter + row.mixer]
         for _, _, block in self.blocks:
-            states = [value for _, value in block.params if isinstance(value, tuple)]
-            if isinstance(block.bypass, tuple):
-                states.append(tuple(float(flag) for flag in block.bypass))
-            for state in states:
-                for scene in range(len(state) - 1, 0, -1):
-                    if isinstance(state[scene], float) and abs(state[scene] - state[0]) > TOLERANCE:
-                        last = max(last, scene)
-                        break
+            controls.extend(value for _, value in block.params)
+            controls.append(block.bypass)
+        last = max((scene for values in controls if isinstance(values, tuple)
+                    for scene in range(1, len(values)) if not same(values[scene], values[0])), default=0)
         return max(self.scenes, last + 1 if last else 0)
+
+    def copy_scene(self, source, target):
+        """Copy every represented scene value and label. Routes and assignments belong to the whole sound."""
+        def copied(value):
+            return at_scene(value, target, in_scene(value, source))
+
+        def params(values):
+            return tuple((index, copied(value)) for index, value in values)
+
+        rows = [replace(row, cells=tuple(replace(block, params=params(block.params), bypass=copied(block.bypass))
+                                         if block is not None else None for block in row.cells),
+                        output=params(row.output), mixer=params(row.mixer), splitter=params(row.splitter))
+                for row in self.rows]
+        return replace(self, rows=tuple(rows)).name_scene(target, self.labels[source])
+
+    def name_scene(self, scene, name):
+        return replace(self, labels=(*self.labels[:scene], name, *self.labels[scene + 1:]))
 
     def sound(self):
         """What makes the chain sound as it does, without its routing, levels or names.
@@ -294,20 +311,25 @@ class Chain:
                 return [rounded(item) for item in value]
             return value
 
-        text = json.dumps(rounded(self.sound()), sort_keys=True)
+        content = self.sound()
+        if self.source_grid:
+            content["source_grid"] = self.source_grid
+        text = json.dumps(rounded(content), sort_keys=True)
         return sha256(text.encode("utf-8")).hexdigest()[:16]
 
     def audio_key(self):
         """Exact signal path, including routes, faders and mutes. Names cannot change a measurement."""
         record = self.to_record()
-        return sha256(json.dumps(record["rows"], sort_keys=True).encode()).hexdigest()[:24]
+        content = (self.source_grid, record["rows"]) if self.source_grid else record["rows"]
+        return sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()[:24]
 
     def slot_key(self):
         """The preset prepared for recall also carries the scene names."""
         return sha256(json.dumps(self.to_record(), sort_keys=True).encode()).hexdigest()[:24]
 
     def to_record(self):
-        return {"labels": list(self.labels), "rows": [
+        return {**({"source_grid": self.source_grid} if self.source_grid else {}),
+                **({"native_only": True} if self.native_only else {}), "labels": list(self.labels), "rows": [
             {"inlet": row.inlet, "outlet": row.outlet, "split": list(row.split) if row.split else None,
              "mixer": [[i, v] for i, v in row.mixer], "output": [[i, v] for i, v in row.output],
              **({"splitter": [list(item) for item in row.splitter]} if row.splitter else {}),
@@ -329,7 +351,8 @@ class Chain:
                           for cell in row["cells"])
             rows.append(Row(cells, row.get("inlet", 0), row.get("outlet", 0), row.get("split"),
                             row.get("mixer", ()), row.get("output", ()), row.get("splitter", ())))
-        return cls(tuple(rows), tuple(record.get("labels", ())))
+        return cls(tuple(rows), tuple(record.get("labels", ())), record.get("source_grid", ""),
+                   bool(record.get("native_only")))
 
 
 # ---- Reading what the unit holds -------------------------------------------------------------------------
@@ -397,7 +420,15 @@ def from_preset(preset):
         output = tuple(_params(lane.output_control[0]).items()) if len(lane.output_control) else ()
         rows.append(Row(tuple(cells), int(lane.in_portid), int(lane.out_portid), points[0] if points else None,
                         mixer, output, splitter))
-    return Chain(tuple(rows), tuple(preset.scene_labels))
+    # The editor can control a second splitter representation, lane assignments and side chains.
+    # A projected rebuild would discard these even if every displayed value matched.
+    native_only = any(
+        (row.split and (any(part.params for part in lane.combined_splitter)
+                        or any(flag.bypass for flag in (*lane.splitBypass, *lane.mixBypass))))
+        or any(param.expression or param.scene_mode for control in lane.input_control for param in control.params)
+        or any(block.sidechain_sink_flag or block.sidechain_source_flag for block in lane.models)
+        for row, lane in zip(rows, preset.chains))
+    return Chain(tuple(rows), tuple(preset.scene_labels), source_key(preset, native_only=native_only), native_only)
 
 
 # ---- Planning the writes ---------------------------------------------------------------------------------
@@ -483,8 +514,7 @@ def plan_values(current, wanted, *, resting_scene=None):
             for field in ("splitter", "mixer"):
                 have = dict(getattr(now, field))
                 for index, value in getattr(want, field):
-                    if index not in have or not same(have[index], value):
-                        shared.append(Op("lane", (r, field, index, value)))
+                    _plan_lane_values((r, field, index), have.get(index), value, shared, assign, per_scene)
     ops = shared + assign + plan_performance(current, wanted)
     labels = [Op("label", (scene, label)) for scene, (old, label) in enumerate(zip(current.labels, wanted.labels))
               if old != label]
@@ -502,6 +532,22 @@ def plan_values(current, wanted, *, resting_scene=None):
     if last is not None and (resting_scene is None or last != resting_scene):
         ops.append(Op("scene", (0 if resting_scene is None else resting_scene,)))
     return ops
+
+
+def _plan_lane_values(address, before, value, shared, assign, per_scene):
+    """A scene-assigned lane control accepts one scalar in the selected scene."""
+    needs_assignment = isinstance(value, tuple) and not isinstance(before, tuple)
+    if before is not None and not needs_assignment and same(before, value):
+        return
+    if needs_assignment:
+        assign.append(Op("lane_assign", address))
+    if isinstance(value, tuple) or isinstance(before, tuple):
+        for scene in range(SCENES):
+            new = in_scene(value, scene)
+            if needs_assignment or before is None or not same(in_scene(before, scene), new):
+                per_scene[scene].append(Op("lane", (*address, new)))
+    else:
+        shared.append(Op("lane", (*address, value)))
 
 
 def plan_performance(current, wanted):
@@ -548,17 +594,7 @@ def plan_levels(current, wanted, *, resting_scene=0):
         for index, value in want.output:
             if isinstance(value, tuple) and all(same(item, value[0]) for item in value):
                 value = value[0]
-            before = have.get(index)
-            if before is not None and same(before, value) and (isinstance(before, tuple) or not isinstance(value, tuple)):
-                continue
-            if isinstance(value, tuple) or isinstance(before, tuple):
-                if not isinstance(before, tuple):
-                    assign.append(Op("lane_assign", (r, "output_control", index)))
-                for scene in range(SCENES):
-                    if not isinstance(before, tuple) or not same(before[scene], in_scene(value, scene)):
-                        per_scene[scene].append(Op("lane", (r, "output_control", index, in_scene(value, scene))))
-            else:
-                shared.append(Op("lane", (r, "output_control", index, value)))
+            _plan_lane_values((r, "output_control", index), have.get(index), value, shared, assign, per_scene)
     ops = shared + assign
     if any(per_scene.values()):
         order = [scene for scene in range(SCENES) if scene != resting_scene] + [resting_scene]

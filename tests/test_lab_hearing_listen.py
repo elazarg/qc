@@ -30,6 +30,9 @@ class Unit:
     def guard(self):
         pass
 
+    def scene(self):
+        return 0
+
     def select_scene(self, scene):
         pass
 
@@ -38,7 +41,7 @@ class Rig:
     def __init__(self):
         self.unit = Unit()
 
-    def ready(self, chain, *, stop=None):
+    def ready(self, chain, *, stop=None, background=False):
         return 0, chain
 
     def connect(self, chain, routes, **options):

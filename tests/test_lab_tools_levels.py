@@ -7,20 +7,24 @@ import sys as _sys, pathlib as _pathlib; _sys.path.insert(0, str(_pathlib.Path(_
 import isolated  # noqa: E402,F401  (a data folder of its own; no way to the real unit, driver or Codex)
 import hidden_tk  # noqa: E402,F401  (keeps every window off the screen)
 
+from dataclasses import replace
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 from lab.hearing.measure import measure
+from lab.qc.sim import MY_PRESETS
+from lab.qc.unit import CEILING_DB, Moved, Stopped
 from lab.sound import catalog
-from lab.tools import levels
-from lab.qc.unit import CEILING_DB
+from lab.tools import common, levels
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import PLEXI, V30, chain, host, phrase  # noqa: E402
+from support import EngineCase, PLEXI, V30, chain, host, inputs, note, phrase  # noqa: E402
 
 
 def sine(hz=440, level=.2, seconds=1, phase=0):
@@ -169,6 +173,108 @@ class OnTheUnitTest(unittest.TestCase):
                 self.assertEqual(played["a"], -4.)
             finally:
                 unit.close()
+
+
+class SetMeasurementsTest(EngineCase):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(self.engine.close)
+        self.engine.offset = self.engine.audio.LATENCY
+        self.dry = note(1., .05)
+        self.base = chain(gain_db=0.)
+        self.gains = (0., -9., 2., -3., 0., -4., 4., 0.)
+
+    def scenes(self, sound, scenes=range(8)):
+        return {(0, scene): (sound, {}) for scene in scenes}
+
+    def test_eight_scenes_use_one_warm_recall_and_match_independent_boost_and_mute_readings(self):
+        gain = self.base.block(0, 0).set(0, tuple(catalog.to_norm(catalog.GAIN_BLOCK, 0, db) for db in self.gains))
+        row = replace(self.base.rows[0], cells=(gain,), output={catalog.LANE_MUTE: (0.,) * 7 + (1.,)})
+        sound = self.base.with_row(0, row)
+        targets = self.scenes(sound, (0, 2, 1, 7, 3, 4, 5, 6))
+        self.engine.rig.ready(sound)
+        self.device.log.clear()
+        audio = self.engine.audio
+        with patch.object(audio, "reamp", wraps=audio.reamp) as replay:
+            found = levels.measure_set(self.engine, targets, self.dry)
+        self.assertEqual(replay.call_count, 8)
+        self.assertEqual([call for call, _ in self.device.log].count("recall"), 1)
+        self.assertEqual(list(found), list(targets))
+        self.assertEqual(inputs(self.device), [])
+        for key in targets:
+            wet = common.render(self.engine, sound, self.dry, scene=key[1], tail=.5)
+            self.assertEqual(found[key], measure(wet).to_record())
+        self.assertAlmostEqual(found[0, 2]["true_peak_db"] - found[0, 0]["true_peak_db"], 2., delta=.1)
+        self.assertIsNone(found[0, 7]["lufs"])
+
+    def test_a_different_shape_or_route_starts_a_new_preparation_in_target_order(self):
+        sound = chain(PLEXI, V30)
+        other_route = sound.with_row(0, replace(sound.rows[0], inlet=2))
+        targets = {(0, 0): (sound, {}), (0, 1): (sound, {}), (1, 0): (sound, {"drive": .8}),
+                   (1, 1): (sound, {"drive": .8}), (2, 0): (other_route, {}), (3, 0): (sound, {})}
+        self.engine.rig.ready(sound)
+        self.engine.rig.ready(other_route)
+        self.device.log.clear()
+        readings = levels.measure_set(self.engine, targets, self.dry)
+        self.assertEqual(list(readings), list(targets))
+        self.assertEqual([call for call, _ in self.device.log].count("recall"), 4)
+        self.assertEqual(readings[3, 0], readings[0, 0])
+        self.assertNotEqual(readings[1, 0]["rms_db"], readings[0, 0]["rms_db"])
+
+    def test_scene_reuse_falls_back_for_delay_models_and_for_a_return_that_still_rings(self):
+        delay = chain(6011)
+        for sound, ringing in ((delay, False), (self.base, True)):
+            with self.subTest(ringing=ringing):
+                self.engine.rig.ready(sound)
+                self.device.log.clear()
+                original = self.engine.audio.reamp
+
+                def reamp(dry, **options):
+                    samples = original(dry, **options)
+                    if ringing:
+                        samples[-4800:] = .002
+                    return samples
+
+                with patch.object(self.engine.audio, "reamp", side_effect=reamp) as replay:
+                    found = levels.measure_set(self.engine, self.scenes(sound, range(3)), self.dry)
+                self.assertEqual(len(found), 3)
+                self.assertEqual(replay.call_count, 3)
+                self.assertEqual([call for call, _ in self.device.log].count("recall"), 3)
+
+    def test_stopping_during_a_replay_prevents_the_next_scene_and_disconnects_the_input(self):
+        self.engine.rig.ready(self.base)
+        stop = Event()
+        original = self.engine.audio.reamp
+
+        def reamp(dry, **options):
+            samples = original(dry, **options)
+            stop.set()
+            return samples
+
+        with patch.object(self.engine.audio, "reamp", side_effect=reamp) as replay:
+            with self.assertRaises(Stopped):
+                levels.measure_set(self.engine, self.scenes(self.base), self.dry, stop=stop)
+        self.assertEqual(replay.call_count, 1)
+        self.assertEqual(self.device.scene, 0)
+        self.assertEqual(inputs(self.device), [])
+
+    def test_player_moving_during_a_replay_stops_the_batch_without_writing_to_their_preset(self):
+        self.device.save_slot(MY_PRESETS, 9, "Their choice", [(PLEXI, {})])
+        self.engine.rig.ready(self.base)
+        original = self.engine.audio.reamp
+
+        def reamp(dry, **options):
+            samples = original(dry, **options)
+            self.device.player_selects(MY_PRESETS, 9)
+            return samples
+
+        with patch.object(self.engine.audio, "reamp", side_effect=reamp) as replay:
+            with self.assertRaises(Moved):
+                levels.measure_set(self.engine, self.scenes(self.base), self.dry)
+        self.assertEqual(replay.call_count, 1)
+        self.assertEqual(self.device.position["position"], 9)
+        self.assertFalse(self.device.dirty)
+        self.assertEqual(self.device.working.name, "Their choice")
 
 
 if __name__ == "__main__":

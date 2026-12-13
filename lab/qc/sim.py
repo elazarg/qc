@@ -72,6 +72,8 @@ class SimUnit:
 
     firmware = "4.1.1"
     protocol_version_verified = True
+    supports_split_scene_writes = True
+    supports_scene_selectors = True
 
     def __init__(self, *, refuse=None, setlists=(MY_PRESETS, TONE_LAB)):
         self._pending, self._io_lock = [], Lock()
