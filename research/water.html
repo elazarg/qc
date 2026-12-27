@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Water · Tone Lab</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#f2f5f2;color:#143449;font:15px/1.45 'Segoe UI',sans-serif}
+  main{margin:clamp(14px,4vh,48px) auto;width:min(900px,94%)}
+  header,.row,.tabs,.transport,.live,footer{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  header,.row,footer{justify-content:space-between}
+  header{margin:0 0 15px}
+  .brand{letter-spacing:.19em;font-size:12px;font-weight:700}
+  .player{background:radial-gradient(ellipse at 78% 36%,#155267,transparent 56%),#092639;
+    color:#f0faff;border-radius:22px;padding:24px 28px;position:relative;isolation:isolate;overflow:hidden}
+  #pool{position:absolute;top:0;right:0;width:60%;height:208px;z-index:-1}
+  h1{font:normal clamp(50px,7vw,80px)/1 Georgia,serif;letter-spacing:-.05em;margin:10px 0 16px}
+  p{margin:8px 0;color:#465f6c}
+  #about{color:#d0eef0;min-height:22px;max-width:57%;margin:11px 0}
+  button,select,.file{font:600 14px/1.2 'Segoe UI',sans-serif;border-radius:10px;border:1px solid #bccfcf;
+    background:transparent;padding:10px 14px;min-height:39px;color:inherit;cursor:pointer}
+  select{max-width:100%;background:#fff}
+  button:hover,.file:hover{background:#e5efeb}
+  button:disabled{opacity:.48;cursor:default}
+  :focus-visible,.file:focus-within{outline:3px solid #e5a13d;outline-offset:3px}
+  .player button{background:#0a293bd9;border-color:#557281}
+  .player button:hover{background:#204f61}
+  .player button[aria-pressed=true],#play{background:#a6e8d7;color:#072b37;border-color:transparent}
+  #play{min-width:102px;font-size:16px;min-height:46px}
+  .transport{margin-top:22px;flex-wrap:nowrap;gap:18px}
+  #wave{width:100%;height:64px;min-width:0;cursor:crosshair}
+  #time,output{font-size:14px;font-variant-numeric:tabular-nums}
+  #time{min-width:50px}
+  input{margin:0;cursor:pointer;max-width:100%;accent-color:#1a706c}
+  #volume{accent-color:#a6e8d7;width:106px}
+  .bottom{margin-top:14px;border-top:1px solid #ffffff30;padding-top:16px}
+  .file input{width:1px;height:1px;position:absolute;clip-path:inset(50%)}
+  .controls{display:grid;grid-template-columns:repeat(3,1fr);gap:32px;padding:24px 4px}
+  .controls label{display:grid;grid-template-columns:1fr auto;gap:10px;font-weight:600}
+  .controls input{grid-column:span 2;width:100%}
+  output{font-weight:400;color:#486571}
+  details,footer{border-top:1px solid #c2d2d1;padding:14px 0}
+  summary{font-weight:600;cursor:pointer}
+  .live{margin:12px 0}
+  #error{color:#a32c0d;font-weight:600}
+  .live input{width:120px}
+  footer,p{font-size:14px}
+  footer{color:#506672}
+  #save,#start{color:white;background:#105f5d;border-color:transparent}
+  #save:hover,#start:hover{background:#174c50}
+  [hidden]{display:none!important}
+  @media(max-width:640px){
+    .player{padding:16px}.tabs,.row{gap:5px}
+    button,.file,select{padding:8px 10px}
+    .transport{gap:9px;margin-top:9px}
+    #play{min-width:72px;font-size:14px}#time{display:none}
+    #about{max-width:100%;font-size:13px}
+    #pool{width:69%;top:-25px}
+    .controls{grid-template-columns:1fr;gap:15px;padding:18px 3px}
+    .controls label{grid-template-columns:75px 1fr 45px;align-items:center;gap:7px}
+    .controls input{grid-row:1;grid-column:2}
+    output{text-align:right}
+    .bottom{gap:12px}
+  }
+</style>
+<main>
+  <header>
+    <span class="brand">TONE LAB</span>
+    <div class="tabs">
+      <select id="clip" aria-label="Dry phrase"></select>
+      <label class="file">Open audio<input type="file" accept="audio/*" id="file"></label>
+    </div>
+  </header>
+  <section class="player" aria-label="Water effect">
+    <canvas id="pool" width="1100" height="430" aria-hidden="true"></canvas>
+    <h1>Water</h1>
+    <div class="tabs" id="voices">
+      <button>Tuned</button><button>Drop</button><button>Pool</button><button>Ripple</button><button>Dry</button>
+    </div>
+    <p id="about"></p>
+    <div class="transport">
+      <button id="play">▶ Play</button>
+      <canvas id="wave" width="1400" height="148" title="Jump to this part of the phrase"></canvas>
+      <span id="time"></span>
+    </div>
+    <div class="row bottom">
+      <span id="status"></span>
+      <label class="tabs">Volume <input type="range" min="0" max="100" value="60" id="volume"></label>
+    </div>
+  </section>
+  <div class="controls">
+    <label><span id="kind">Drop size</span><output for="size"></output><input id="size" type="range"></label>
+    <label>Guitar mix <output for="strings"></output><input id="strings" type="range" value="0"></label>
+    <label>Reverb <output for="space"></output><input id="space" type="range" value="0"></label>
+  </div>
+  <p id="error" role="alert"></p>
+  <details id="live">
+    <summary>Play through it live</summary>
+    <p>Use headphones and start with the volume low. Allow microphone access to list inputs.
+      Choose the dry guitar input, with the guitar on channel 1. The browser plays through your default output.</p>
+    <div class="live">
+      <button id="list">Find inputs</button>
+      <select id="device" aria-label="Guitar input" disabled><option value="">Choose an input</option></select>
+      <button id="start" disabled>Start live</button>
+    </div>
+    <label class="live">Input gain <input id="gain" type="range" min="-12" max="36" value="12"><output for="gain">+12 dB</output></label>
+    <p>Pick one note, mute it, then pick more softly. Raise input gain if the softer pick doesn’t make a drop. Tuned and Ripple follow the pitch at the attack. If a chord has no clear pitch they fall back to a free drop. Live audio stays on this computer and isn’t saved.</p>
+  </details>
+  <footer>
+    <span>48 kHz stereo · 24 bit · Local processing</span>
+    <button id="save">Save processed WAV</button>
+  </footer>
+</main>
+<script id="data" type="application/json">/*CLIPS*/</script>
+<script id="effect">
+/*PROCESSOR*/
+</script>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const controls = ['size','strings','space']
+const clips = JSON.parse($('data').textContent)
+const hints = {
+  Tuned: 'Follow your pitch at 1× or go an octave up at 2×.',
+  Drop: 'Each pick leaves a short, rising plink.',
+  Pool: 'A larger bubble gives each pick a lower pitch.',
+  Ripple: 'The tuned bubble rings longer.',
+  Dry: 'The original guitar with the effect bypassed.'
+}
+let context, ready, source, effect, master, stream, fileAudio, samples, peaks
+let offset = 0, started = 0, active = 'Drop', bypass = false, pitch = 50
+let pending = false, level = 0, signal = 0, last = 0
+const ripples = []
+function knobs() {
+  const value = +$('size').value, lock = voices[active].lock
+  return {size:lock ? 100-value : value, lock, strings:+$('strings').value, space:+$('space').value,
+          dry:bypass, gain:stream ? +$('gain').value : 0}
+}
+function update() {
+  for (const id of controls) $(id).previousElementSibling.value = $(id).value + '%'
+  $('kind').textContent = voices[active].lock ? 'Pitch' : 'Drop size'
+  if (voices[active].lock) {
+    pitch = +$('size').value
+    const ratio = 2**(2-2*knobs().size/100)
+    $('size').previousElementSibling.value = ratio.toFixed(2)+'×'
+  }
+  const gain = +$('gain').value
+  $('gain').nextElementSibling.value = (gain>0?'+':'') + gain+' dB'
+  const name = bypass ? 'Dry' : active
+  for (const b of $('voices').children) b.setAttribute('aria-pressed',b.textContent===name)
+  $('about').textContent = hints[name] || 'Your blend of water, string and space.'
+  $('play').disabled = pending || !(samples || stream)
+  $('play').textContent = stream ? '■ Stop' : source ? 'Ⅱ Pause' : '▶ Play'
+  $('save').disabled = !samples || stream || bypass || pending
+  $('file').disabled = $('clip').disabled = !!stream || pending
+  $('list').disabled = $('device').disabled = !!stream || pending
+  $('start').disabled = pending || (!stream && !$('device').value)
+  $('start').textContent = stream ? 'Stop live' : 'Start live'
+  $('status').textContent = stream ? 'Live · Channel 1' : samples ?
+    'Loop · ' + (samples.length/RATE).toFixed(1)+' s' : 'Open a dry recording or play live'
+  if (effect) effect.port.postMessage(knobs())
+}
+function voice(name) {
+  bypass = name==='Dry' && !bypass
+  if (name!=='Dry') {
+    active = name
+    $('size').value = voices[name].lock ? pitch : voices[name].size
+  }
+  update()
+}
+for (const b of $('voices').children) b.onclick = () => voice(b.textContent)
+for (const id of controls) $(id).oninput = () => { bypass = false; update() }
+$('gain').oninput = update
+$('volume').oninput = () => {
+  if (master) master.gain.setTargetAtTime(volume(), context.currentTime, .012)
+}
+function volume() { return .75 * ($('volume').value/100)**1.7 }
+
+// No device or audio context is opened by loading the page.
+async function prepare() {
+  if (!context) {
+    context = new AudioContext({sampleRate:RATE, latencyHint:'interactive'})
+    // A file opened directly has an opaque origin. A data URL lets the
+    // worklet load the embedded processor without a web server.
+    ready = context.audioWorklet.addModule('data:text/javascript;charset=utf-8,' +
+                                           encodeURIComponent($('effect').textContent))
+  }
+  await Promise.all([context.resume(),ready])
+}
+function connect() {
+  effect = new AudioWorkletNode(context,'water',{outputChannelCount:[2], processorOptions:knobs()})
+  effect.port.onmessage = ({data}) => {
+    level = Math.max(level, data[0])
+    signal = data[1]
+    const now = performance.now()
+    if (data[0] > .215 && now-last > 138) {
+      ripples.push({time:now, size:data[0]})
+      last = now
+    }
+  }
+  master = context.createGain()
+  master.gain.value = 0
+  master.gain.setTargetAtTime(volume(),context.currentTime,.005)
+  source.connect(effect).connect(master).connect(context.destination)
+}
+function start() {
+  source = context.createBufferSource()
+  source.buffer = context.createBuffer(1,samples.length,RATE)
+  source.buffer.copyToChannel(samples,0)
+  source.loop = true
+  connect()
+  started = context.currentTime
+  source.start(started,offset)
+}
+function time() {
+  return source && !stream ? (offset+context.currentTime-started) % (samples.length/RATE) : offset
+}
+function stop() {
+  offset = time()
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop())
+    stream = null
+  } else if (source) source.stop(context.currentTime+.025)
+  if (master) {
+    master.gain.setTargetAtTime(0,context.currentTime,.004)
+    const old = [source,effect,master]
+    effect.port.close()
+    setTimeout(() => old.forEach(n => n.disconnect()),50)
+  }
+  source = effect = master = null
+  update()
+}
+async function run(action) {
+  if (pending) return
+  $('error').textContent = ''
+  pending = true
+  update()
+  try { await action() }
+  catch (e) { stop(); $('error').textContent = e.message }
+  finally { pending = false; update() }
+}
+$('play').onclick = () => run(async () => {
+  if (source) return stop()
+  await prepare()
+  start()
+})
+window.addEventListener('pagehide', stop)
+$('wave').onclick = e => {
+  if (stream || pending || !samples) return
+  const playing = !!source
+  stop()
+  offset = e.offsetX/$('wave').clientWidth*samples.length/RATE
+  if (playing) start()
+  update()
+}
+function choose() {
+  const playing = !!source
+  stop()
+  const item = clips[$('clip').selectedIndex]
+  if (item) {
+    const bytes = atob(item.audio)
+    samples = new Float32Array(bytes.length/2)
+    for (let i=0; i<samples.length; i++) {
+      const x = bytes.charCodeAt(2*i) | bytes.charCodeAt(2*i+1)<<8
+      samples[i] = (x<<16)/2147483648
+    }
+  } else samples = fileAudio
+  peaks = new Float32Array(280)
+  for (let i=0; i<samples.length; i++) {
+    const j = Math.floor(i*peaks.length/samples.length)
+    peaks[j] = Math.max(peaks[j],Math.abs(samples[i]))
+  }
+  offset = 0
+  if (playing) start()
+  update()
+}
+clips.forEach((item,i) => $('clip').add(new Option(item.name,i)))
+$('clip').hidden = !clips.length
+$('clip').onchange = choose
+if (clips.length) choose()
+$('file').onchange = () => run(async () => {
+  const file = $('file').files[0]
+  if (!file) return
+  const decoder = new OfflineAudioContext(1,1,RATE)
+  const buffer = await decoder.decodeAudioData(await file.arrayBuffer())
+  const x = buffer.getChannelData(0)
+  let peak = 0
+  for (let i=0; i<x.length; i++) peak = Math.max(peak, Math.abs(x[i]))
+  if (!(peak>0)) throw Error('The first channel is silent. Choose a different recording.')
+  for (let i=0; i<x.length; i++) x[i] *= .32/peak*Math.min(1,i/240,(x.length-1-i)/240)
+  fileAudio = x
+  $('clip').length = clips.length
+  $('clip').add(new Option(file.name,clips.length,true,true))
+  $('clip').hidden = false
+  choose()
+})
+$('save').onclick = () => run(async () => {
+  const url = URL.createObjectURL(new Blob([renderWav(samples,knobs())],{type:'audio/wav'}))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'Water - ' + (active || 'Mix') + '.wav'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url),60000)
+})
+
+const constraints = {autoGainControl:false, echoCancellation:false, noiseSuppression:false}
+$('list').onclick = () => run(async () => {
+  const grant = await navigator.mediaDevices.getUserMedia({audio:constraints})
+  try {
+    const inputs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind==='audioinput')
+    $('device').length = 1
+    inputs.forEach(d => $('device').add(new Option(d.label,d.deviceId)))
+  } finally { grant.getTracks().forEach(t => t.stop()) }
+})
+$('device').onchange = update
+$('start').onclick = () => run(async () => {
+  const live = !!stream
+  stop()
+  if (live) return
+  await prepare()
+  stream = await navigator.mediaDevices.getUserMedia({audio:{...constraints,deviceId:{exact:$('device').value}}})
+  const track = stream.getAudioTracks()[0]
+  track.onended = () => { if (stream?.getAudioTracks()[0]===track) stop() }
+  source = context.createMediaStreamSource(stream)
+  connect()
+})
+
+function draw(now) {
+  const c = $('pool').getContext('2d')
+  c.clearRect(0,0,1100,430)
+  const ring = (r,opacity,width) => {
+    c.strokeStyle = 'rgba(170,242,225,'+opacity+')'
+    c.lineWidth = width
+    c.beginPath()
+    c.ellipse(650,244,r,r*.255,0,0,2*Math.PI)
+    c.stroke()
+  }
+  for (let i=1; i<=9; i++) ring(5+i*i*6.2,.52-i*.049,2)
+  while (ripples.length && now-ripples[0].time>1220) ripples.shift()
+  for (const ripple of ripples) {
+    const t = (now-ripple.time)/1220
+    ring(8+500*t,ripple.size*(1-t),4)
+  }
+  const top = 85+level*40
+  const gradient = c.createLinearGradient(624,top,677,top+95)
+  gradient.addColorStop(0,'#dbfff6')
+  gradient.addColorStop(.55,'#4abfbf')
+  gradient.addColorStop(1,'#19516d')
+  c.fillStyle = gradient
+  c.beginPath()
+  c.moveTo(650,top)
+  c.bezierCurveTo(642,top+24,612,top+49,618,top+71)
+  c.bezierCurveTo(628,top+110,678,top+102,682,top+71)
+  c.bezierCurveTo(686,top+48,658,top+24,650,top)
+  c.fill()
+  level *= .87
+  const w = $('wave').getContext('2d')
+  w.clearRect(0,0,1400,148)
+  if (stream) {
+    w.fillStyle='#afefdb'
+    w.fillRect(0,68,1400*Math.min(1,signal*10**(knobs().gain/20)),12)
+    $('time').textContent = 'Live'
+  } else if (samples) {
+    const t = time(), at = t*RATE/samples.length
+    peaks.forEach((v,i) => {
+      w.fillStyle = i/peaks.length < at ? '#a6e8d7' : '#6899aa'
+      const h = Math.max(1.6, v*220)
+      w.fillRect(i*5,74-h,3,h*2)
+    })
+    w.fillStyle = '#fbe3ab'
+    w.fillRect(1400*at,0,3,148)
+    $('time').textContent = t.toFixed(1)+' s'
+  } else $('time').textContent = ''
+  requestAnimationFrame(draw)
+}
+voice('Tuned')
+requestAnimationFrame(draw)
+</script>
+</html>

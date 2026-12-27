@@ -1,0 +1,288 @@
+// A 48 kHz guitar effect. The player, the WAV renderer and the audio worklet
+// all run this same sample stream. No note grid, sequencer or samples.
+const RATE = 48000
+const voices = {
+  Drop: {size: 50, lock: 0},
+  Pool: {size: 84, lock: 0},
+  Tuned: {size: 50, lock: .54},
+  Ripple: {size: 50, lock: .27}
+}
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
+
+// Estimate a period directly from 24 ms of guitar averaged down to 8 kHz.
+// The first strong maximum favours a fundamental over its subharmonics.
+// Interpolate between lags, without rounding the result to a musical note.
+function fundamental(wave, score) {
+  let mean = 0
+  for (let i=0; i<wave.length; i++) mean += wave[i]/wave.length
+  for (let i=0; i<wave.length; i++) wave[i] -= mean
+  let best = 0
+  for (let lag=5; lag<score.length; lag++) {
+    let cross = 0, power = 0
+    for (let i=lag; i<wave.length; i++) {
+      const a = wave[i], b = wave[i-lag]
+      cross += 2*a*b
+      power += a*a + b*b
+    }
+    score[lag] = cross/(power+1e-15)
+    if (lag>=7 && score[lag-1]>score[lag] && score[lag-1]>=score[lag-2])
+      best = Math.max(best,score[lag-1])
+  }
+  for (let lag=6; lag<score.length-1; lag++) {
+    const a = score[lag-1], b = score[lag], c = score[lag+1]
+    if (b >= Math.max(.75,.88*best) && b >= a && b > c)
+      return 8000/(lag + .5*(a-c)/(a-2*b+c))
+  }
+  return 0
+}
+
+// A rotating, damped resonator driven by a short pressure pulse. The radius
+// determines pitch and decay. See van den Doel, "Physically based models for
+// liquid sounds", equations 5 and 6. Use a modest rise per decay time.
+class Bubble {
+  constructor() {
+    this.active = false
+  }
+  excite(frequency, rise, force, delay, drive, lock) {
+    this.active = true
+    this.age = -Math.round(delay * RATE)
+    const damping = (.043 + .0014 * Math.sqrt(frequency)) * frequency * (lock || 1)
+    // Four overlapping strikes fit in the voice pool. Fade long low modes
+    // before their slots are reused, even under the fastest re-attacks.
+    this.life = Math.min(Math.floor(.30*RATE), Math.ceil(9 * RATE / damping))
+    this.loss = Math.exp(-damping / RATE)
+    this.target = 2 * Math.PI * frequency / RATE
+    this.angle = this.target
+    this.glide = lock ? clamp(10*RATE/frequency, 290, 1040) : 0
+    this.bend = 1.8*rise
+    this.step = this.angle * rise * damping / RATE
+    this.x = this.y = 0
+    // Compress the measured distribution of pick pressure into the first
+    // third-cycle. Its shape, along with its energy, affects the excitation.
+    this.pressure = drive
+    this.width = Math.max(3, Math.round(.33 * RATE / frequency))
+    this.force = force
+  }
+  tick() {
+    if (!this.active) return 0
+    const t = this.age++
+    if (t < 0) return 0
+    if (t >= this.life) this.active = false
+    // A tuned plink approaches its target from below, then stays there.
+    if (this.glide) this.angle = this.target*(1-this.bend*Math.max(0,1-t/this.glide)**2)
+    if (t < this.width) {
+      const i = Math.floor(t * this.pressure.length / this.width)
+      const j = Math.floor((t+1) * this.pressure.length / this.width)
+      this.x += this.force * (this.pressure[j-1] - (i ? this.pressure[i-1] : 0))
+    }
+    const c = this.loss * Math.cos(this.angle), s = this.loss * Math.sin(this.angle)
+    if (!this.glide) this.angle += this.step
+    const x = c*this.x - s*this.y
+    this.y = s*this.x + c*this.y
+    this.x = x
+    return this.y * Math.min(1,(this.life-t)/1440)
+  }
+}
+
+// Short early reflections followed by a damped, orthogonal feedback network.
+class Space {
+  constructor() {
+    this.lines = [1409, 1789, 2081, 2477, 2777, 3089, 3461, 3877].map(n => new Float32Array(n))
+    this.returns = new Float64Array(8)
+    this.index = new Uint32Array(8)
+    this.early = new Float32Array(2048)
+    this.i = 0
+  }
+  tick(x) {
+    const e = this.early, k = this.i, y = this.returns
+    e[k] = x
+    this.i = (k+1) & 2047
+    const a = .32*e[(k-313)&2047] - .22*e[(k-875)&2047] + .17*e[(k-1549)&2047]
+    const b = .29*e[(k-487)&2047] - .20*e[(k-733)&2047] + .18*e[(k-1811)&2047]
+    let sum = 0
+    for (let i=0; i<8; i++) {
+      y[i] += .38 * (this.lines[i][this.index[i]] - y[i])
+      sum += y[i]
+    }
+    const feedback = .69
+    for (let i=0; i<8; i++) {
+      const buf = this.lines[i], p = this.index[i]
+      buf[p] = .32 * (x + (i%2 ? a : b)) + feedback * (.25*sum - y[i])
+      this.index[i] = (p+1) % buf.length
+    }
+    this.left = a + y[0] - y[2] + y[5] + y[7]
+    this.right = b + y[1] + y[3] - y[4] + y[6]
+  }
+}
+
+class Water {
+  constructor() {
+    this.room = new Space()
+    this.bubbles = Array.from({length:12}, () => new Bubble())
+    this.next = 0
+    this.low = this.body = this.air = this.attack = this.level = 0
+    this.edge = this.bed = this.wait = this.splash = this.bloom = 0
+    this.mix = this.bypass = this.space = this.trim = 0
+    this.count = this.dip = this.dipHigh = 0
+    this.pressure = new Float32Array(576)
+    this.wave = new Float64Array(192)
+    this.score = new Float64Array(107)
+  }
+  strike() {
+    const size = this.size
+    const n = this.pressure.length
+    const rms = Math.sqrt(this.power/n)
+    if (rms < .003) return
+    // A moment of the spectrum, continuous even between notes of a chord.
+    const color = clamp(Math.sqrt(this.change/(this.mass+1e-12))*RATE/(2*Math.PI), 145, 1700)
+    const push = clamp(this.moment/(this.total*n), .18, .82)
+    const level = Math.tanh(1.14 * (rms/.078)**.68)
+    const pitch = 660 * (color/570)**.6 * (.06/rms)**.28 * (1 + 1.45*(push-.5))
+    const played = this.lock && fundamental(this.wave, this.score)
+    const frequency = played ? played * 2**(2-2*size) : clamp(pitch * 2**(1.85*(.5-size)),295,2550)
+    const rise = .089 + .086*push
+    const curve = this.pressure
+    for (let i=0; i<n; i++) curve[i] /= this.total
+    // All pressure pulses finish before another pick can reuse the buffer.
+    const bubble = (freq, slope, gain, delay, lock=0) => {
+      this.bubbles[this.next].excite(Math.min(freq,8200), slope, level*gain, delay, curve, lock)
+      this.next = (this.next+1) % this.bubbles.length
+    }
+    bubble(frequency, rise, .82, .005*push, played ? this.lock : 0)
+    bubble(frequency*(2.19 + push), .058, .10 + .25*level, 0)
+    bubble(frequency*(1.12 + .92*push), .080, .31*push, .008 + .014*push)
+    this.bloom = level
+    this.level = Math.max(this.level, rms)
+    this.bed = Math.max(this.bed, this.edge)
+  }
+  process(input, left, right, knobs) {
+    const trim = 10**((knobs.gain || 0)/20)
+    const strings = (knobs.strings || 0)/100, space = (knobs.space || 0)/100
+    for (let i=0; i<left.length; i++) {
+      this.trim += .01*(trim - this.trim)
+      this.mix += .004*(strings - this.mix)
+      this.space += .004*(space - this.space)
+      this.bypass += .004*(Number(!!knobs.dry) - this.bypass)
+      const x = clamp((input[i] || 0)*this.trim, -1, 1)
+      const diff = .19*(x - this.low)
+      this.low += diff
+      this.body += .052*(this.low - this.body)
+      const high = x - this.low
+      const p = Math.abs(x), h = Math.abs(high)
+      // Fast and slow followers in two bands catch both a muted pick and
+      // a new string picked over one that is still vibrating.
+      this.attack += .012*(p - this.attack)
+      this.level += .00093*(p - this.level)
+      this.edge += .016*(h - this.edge)
+      this.bed += .00089*(h - this.bed)
+      // When the pick briefly damps a ringing string, even a quieter
+      // re-attack can stand out against the last few milliseconds.
+      this.dip += .005*(this.attack - this.dip)
+      this.dipHigh += .005*(this.edge - this.dipHigh)
+      const picked = this.edge > .22*this.attack && this.edge > .0014 + 1.53*this.dipHigh &&
+                     this.attack > .005 + 1.34*this.dip
+      if (this.wait) this.wait--
+      else if (this.attack > .011 + 1.95*this.level || this.edge > .0036 + 2.19*this.bed || picked) {
+        this.wait = 3800
+        this.size = knobs.size/100
+        this.lock = knobs.lock
+        this.count = this.lock ? this.wave.length*6 : this.pressure.length
+        this.at = 0
+        this.wave.fill(0)
+        this.total = this.mass = this.power = this.change = this.moment = 0
+        this.splash = 1
+      }
+      if (this.count) {
+        const k = this.at++
+        if (this.lock) this.wave[Math.floor(k/6)] += this.low
+        if (k < this.pressure.length) {
+          this.mass += this.low*this.low
+          this.power += x*x
+          this.change += diff*diff
+          const force = p + 2*h
+          this.total += force
+          this.moment += force*k
+          this.pressure[k] = this.total
+        }
+        if (!--this.count) this.strike()
+      }
+      let plink = 0
+      for (let j=0; j<this.bubbles.length; j++) plink += this.bubbles[j].tick()
+      // Keep direct pick texture at impact. Let the actual string bloom
+      // behind the drop so a bend, a slide and a mute still come through.
+      const contact = this.splash * (.80*this.body + 1.85*high)
+      this.splash *= .9961
+      this.bloom *= .99986
+      this.air += (.043 + .17*this.bloom)*(this.low - this.air)
+      const sustain = Math.tanh(4.5*(this.air + .65*(this.air - this.body)))
+      const wet = plink*(1-.45*this.mix) + contact + .56*this.mix*sustain*(1-this.splash)
+      const direct = .93*Math.tanh(1.35*wet)
+      this.room.tick(direct)
+      const main = this.bypass*x + (1-this.bypass)*direct
+      const send = (1-this.bypass)*this.space
+      left[i] = clamp(main + send*this.room.left, -1, 1)
+      right[i] = clamp(main + send*this.room.right, -1, 1)
+    }
+  }
+}
+
+// Render the same effect locally without opening an audio device.
+function renderWav(input, knobs) {
+  const frames = input.length + Math.round(RATE*(.6 + 1.8*(knobs.space || 0)/100))
+  const left = new Float32Array(frames), right = new Float32Array(frames)
+  new Water().process(input, left, right, knobs)
+  const wav = new DataView(new ArrayBuffer(44 + frames*6))
+  function label(offset, text) {
+    for (let i=0; i<text.length; i++) wav.setUint8(offset+i, text.charCodeAt(i))
+  }
+  label(0, 'RIFF')
+  wav.setUint32(4, 36 + frames*6, true)
+  label(8, 'WAVEfmt ')
+  wav.setUint32(16, 16, true)
+  wav.setUint16(20, 1, true)
+  wav.setUint16(22, 2, true)
+  wav.setUint32(24, RATE, true)
+  wav.setUint32(28, RATE*6, true)
+  wav.setUint16(32, 6, true)
+  wav.setUint16(34, 24, true)
+  label(36, 'data')
+  wav.setUint32(40, frames*6, true)
+  let pos = 44
+  for (let i=0; i<frames; i++) {
+    for (const v of [left[i], right[i]]) {
+      const sample = Math.round(v*8388607)
+      wav.setUint8(pos++, sample)
+      wav.setUint8(pos++, sample >> 8)
+      wav.setUint8(pos++, sample >> 16)
+    }
+  }
+  return wav.buffer
+}
+
+if (typeof AudioWorkletProcessor !== 'undefined') {
+  registerProcessor('water', class extends AudioWorkletProcessor {
+    constructor(options) {
+      super()
+      this.water = new Water()
+      this.knobs = options.processorOptions
+      this.port.onmessage = e => { this.knobs = e.data }
+      this.frames = this.peak = this.level = 0
+    }
+    process(inputs, outputs) {
+      const [left, right] = outputs[0]
+      const input = inputs[0][0]
+      if (!input) return true
+      this.water.process(input, left, right, this.knobs)
+      for (let i=0; i<input.length; i++) {
+        this.peak = Math.max(this.peak, Math.abs(left[i]), Math.abs(right[i]))
+        this.level = Math.max(this.level, Math.abs(input[i]))
+      }
+      this.frames += left.length
+      if (this.frames >= RATE/40) {
+        this.port.postMessage([this.peak, this.level])
+        this.frames = this.peak = this.level = 0
+      }
+      return true
+    }
+  })
+}

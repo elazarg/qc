@@ -193,3 +193,49 @@ choosing the model. State which channels were compared. Check the value of longe
 from the value of more branches. Three 256-tap filters use fewer coefficients than one 1,024-tap
 filter, though clipping and tracking the envelope also cost work. Report both the error on fresh
 playing and what the player heard.
+
+## Playing a water drop
+
+**Intention.** Each pick should sound like a drop hitting water. Keep the timing, strength and
+texture of the attack. A string left ringing should make one drop. Let the player choose how much
+of a slide or bend to hear behind it.
+
+Run the [Water page builder](../research/water.py) with a new output folder. Optionally append
+paths to dry 48 kHz WAV files to embed them. Treat the resulting page like the recordings themselves.
+
+```powershell
+.\.venv\Scripts\python.exe -m research.water personal\water-player
+```
+
+Open `Water.html` in Edge. Open a recording or choose a dry guitar input under **Play through it
+live**. The effect takes the first channel. Playback and WAV export use the same [processor](../research/water.js).
+The browser plays through the default output. Live monitoring may have additional latency. The
+offline Water tests use Node.js to run the processor without opening an audio device.
+
+**Realization.** A small air bubble can drive the characteristic plink when a droplet falls into
+water. See [Phillips et al.](https://doi.org/10.1038/s41598-018-27913-0) and the model of
+[frequency, damping and pitch rise by van den Doel](https://repository.gatech.edu/bitstreams/d5d2bbeb-62d6-47fa-960d-8524b5a987ee/download).
+The guitar mapping is an artistic choice.
+
+1. Follow the full signal and its high frequencies at different speeds. A rise in either band or
+   a quick return after the pick damps a string can start a drop. Pass a short burst of actual
+   string sound through at contact.
+2. Use the first 12 ms of the attack to set the pressure pulse and strength. In **Drop** and
+   **Pool**, a harder attack at the same brightness makes a louder, lower drop. A brighter pick
+   at the same strength raises it. The resonances rise in frequency as they decay.
+3. In **Tuned** and **Ripple**, estimate the period from 24 ms of playing. Let the main resonance
+   rise from below and settle on a multiple of the measured frequency. The multiplier defaults to
+   two, an octave up. Move Pitch all the way left for unison. Ripple slows the decay. Neither
+   quantizes the pitch. Both use the free response when the period is uncertain.
+4. **Guitar mix** brings back filtered string sustain. **Reverb** adds the output of a stereo
+   reflection network after the drop. Both start at zero and stay put when switching sounds.
+   Independent controls do not imply mathematically orthogonal waveforms.
+
+**What to test.** Play a quiet note just after a loud one. Try a chord, a bend, and two rapid picks.
+The detector groups attacks within about 79 ms, so a strum can become one splash and a fast trill can
+lose a drop. The pitch estimate is for one note at its attack. A later bend or a slow swell may
+only come through Guitar mix. One fixed IR can reproduce the ringing of a particular drop. It
+cannot use the next pick to choose a new bubble size.
+
+[What makes a guitar note feel liquid?](LIQUID_GUITAR.md) considers a different target for the
+same experiment and how to tell which part of the gesture matters.

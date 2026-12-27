@@ -1,0 +1,138 @@
+# What makes a guitar note feel liquid?
+
+Research note for [Tone Lab’s transformation experiments](TRANSFORMATIONS.md).
+
+**Working hypothesis.** A player asking for a drop of water might want a note that seems to gather,
+pull into focus and release. It should still be possible to bend it or stop it with a finger.
+Recognizing water in the result and wanting to play through it are separate judgments.
+
+## Three things a reference can tell us
+
+The beginning of Pink Floyd’s *Echoes* is a useful example. Keep three observations separate.
+
+1. **What made the recording.** In a [1976 Capital Radio interview](https://www.brain-damage.co.uk/pink-floyd-band-interviews/december-31st-1976-capital-radio-pf-story-p.html),
+   David Gilmour described Richard Wright’s piano through a Leslie. A particular harmonic came
+   through unusually strongly. They kept the earlier recording because they could not reproduce
+   that exact behavior. The [engineer’s account in Guitar World](https://www.guitarworld.com/gw-archive/interview-pink-floyds-nick-mason-engineer-john-leckie-discuss-making-meddle)
+   also distinguishes the piano ping from the later guitar effect often called the seagull.
+2. **Which properties might matter.** The guitar arriving under that ping is a distinct clue.
+   [Bjørn Riis’s account of the Pompeii performance, reproduced on Equipboard](https://equipboard.com/pros/david-gilmour?gear=studio-equipment)
+   describes a slide sustaining a high string with echo. This is evidence for a live technique.
+   It cannot establish the precise processing of every guitar layer on the studio recording.
+3. **What the listener imagines.** One possibility is that the recurring ping supplies a sense
+   of discrete impacts and the smoother guitar supplies continuity and motion. A listener can
+   imagine one instrument combining those properties, even while hearing the two sources
+   separately. This interpretation is a hypothesis. The sources above document the performances.
+   They cannot tell us which property evokes water for an individual listener.
+
+For design, describe the imagined event independently of the reference. A close copy of the
+recording could still miss it.
+
+## How much pitch does a drop have?
+
+There is a difference between the instantaneous frequency of a resonance, the note a listener
+could sing back, and the impression of motion inside that note.
+
+In a common dripping-tap case the drop enters a pool, a cavity closes, and a trapped bubble
+oscillates. In [Phillips et al. (2018)](https://doi.org/10.1038/s41598-018-27913-0), preventing
+bubble formation removed the plink. The researchers filmed the oscillation of the bubble
+and proposed that motion of the surface couples that oscillation to the air.
+Some of their measured plinks were around 8 kHz. That is one experimental condition, well above
+most guitar fundamentals. A splash, a drop hitting a hard object and a single bubble in water
+are different sound sources.
+
+For a spherical air bubble in water near atmospheric pressure, the Minnaert approximation gives
+`frequency in Hz ≈ 3,280 / radius in mm`. The radius belongs to the entrained **bubble**.
+The table also uses [van den Doel’s synthesis model, equation 5](https://repository.gatech.edu/bitstreams/d5d2bbeb-62d6-47fa-960d-8524b5a987ee/download)
+for amplitude decay rate `d = 0.043 f + 0.0014 f^(3/2)`. At `1/d` the amplitude is about 37% of its
+initial value. These are model estimates. They exclude the initial impact and reflections.
+
+| Resonant frequency | Implied bubble radius | Time to 37% amplitude |
+| ---: | ---: | ---: |
+| 110 Hz | 29.8 mm | 158 ms |
+| 330 Hz | 9.9 mm | 44 ms |
+| 660 Hz | 5.0 mm | 19 ms |
+| 880 Hz | 3.7 mm | 13 ms |
+| 8,000 Hz | 0.41 mm | 0.74 ms |
+
+The lowest row in frequency would require a very large bubble. Simple spherical models have
+limits there. In van den Doel’s small study, 19 people rated synthetic examples against their
+idea of a water drop. Intermediate bubble sizes fared well. A rising pitch helped some of the
+larger bubbles more than the smallest ones. This is a test of association, with a limited set
+of stimuli. It does not define a universal target.
+
+**The design conflict.** With strict bubble physics, moving up an octave changes the size and
+decay together. On a guitar the player may want to transpose a phrase while keeping the same
+impression of size. And although a very short sound has a measurable frequency, listeners
+discriminate frequency changes less precisely as tone duration decreases in
+[controlled pure-tone tests](https://pubmed.ncbi.nlm.nih.gov/6738037/). A stable musical note
+and a brief liquid gesture can comfortably occupy different aspects of the same sound.
+
+## Why an overlay can sound like two things
+
+[Darwin’s review of auditory grouping](https://pubmed.ncbi.nlm.nih.gov/21223942/) describes
+how common onsets and harmonic relations help listeners assign components to a source. Consider
+a guitar that rings steadily while a new high component starts late, slides independently,
+then dies away. Those differences can make the two contributions easy to hear separately.
+An octave relationship alone cannot guarantee that they fuse. Conversely, several parallel DSP
+branches can support one perceived event if their evolution is coordinated.
+
+The current [Water processor](../research/water.js) makes a pressure pulse from the first 12 ms.
+Tuned and Ripple also estimate the period over the first 24 ms. After that, most of the resonant
+output runs autonomously. The filtered string path can carry a later bend independently. This
+is a concrete explanation for how an effect can feel triggered without involving MIDI at all.
+Reducing reverb can expose the problem. It cannot restore control over a resonance that has
+already stopped taking input.
+
+## An alternative instrument
+
+**Keep the played pitch. Move the emphasis inside the note.** A shift in the relative strengths
+of the harmonics can sound like movement even if the fundamental stays still. [Allen and
+Oxenham (2014)](https://pubmed.ncbi.nlm.nih.gov/24606275/) found that brightness and pitch
+can interfere with judgments of each other. [McDermott, Lehr and Oxenham (2008)](https://pmc.ncbi.nlm.nih.gov/articles/PMC2841133/)
+found that listeners can track contours carried by brightness. These results motivate an experiment.
+Neither study establishes which movement evokes water.
+
+One candidate behavior for a **single note** follows.
+
+- **Contact.** Retain a trace of the pick’s timing and strength. Round the initial high-frequency
+  scrape. Do not introduce a second click.
+- **Gather.** Over a short fraction of the note, favor a small group of its own harmonics.
+  Move emphasis from the lower to the higher ones and allow it to ease back. Try the reverse
+  direction as a control. Keep the original pitch and timing.
+- **Ring.** Feed the resonance from the vibrating string throughout the note. A bend should carry
+  the bright part with it. A new attack should have a different effect if the previous string
+  is still moving. Avoid restarting the entire chord when the next string is picked.
+- **Release.** Let a deliberate mute quench the resonance. Compare this with a version that
+  briefly escapes when the player lets go. A drop can suggest the instant of separation as
+  strongly as the impact.
+
+This is a testable intention. A moving filter over the input is a cheap first realization.
+When there are too few strong harmonics it may merely make the note quieter. A complementary
+approach is to redistribute energy between neighboring partials that follow the string.
+Pitch tracking has costs on chords, so start with the filter and check the failures explicitly.
+
+## Small experiments that distinguish the interpretations
+
+Use one phrase with separated picks, a held bend and a deliberate mute. Keep reverb, delay and
+an independently audible dry path off. Match perceived level across versions without leveling
+each note. Change one property per comparison. Rotate which version comes first and use neutral
+labels. A listener can prefer neither.
+
+| Comparison | What it can establish |
+| --- | --- |
+| Identical note with either stationary or briefly moving harmonic emphasis | Whether internal motion helps even when pitch is held fixed. |
+| Moving harmonic emphasis versus an actual pitch scoop with a fixed spectrum | Whether the feeling comes from changing color or bending the note itself. |
+| Same motion at contact versus at release | Whether the drop feels like landing or letting go. |
+| Identical first 40 ms, then either continued playing or a mute | Whether the fingers still control the sound after the attack. Measure how much the output changes. |
+| Identical processing, alone and amid sparse contrasting notes | Whether the surrounding events contribute to the association. |
+
+Ask separately which version feels closer to the imagined gesture, which sounds most like literal
+water and which preserves the player’s touch. Then try unfamiliar playing. Add room sound only
+after choosing the behavior. Independence of the controls is useful even when the resulting
+waveforms have a nonzero inner product.
+
+When words run out, a brief vocal imitation can communicate a contour. In
+[Lemaitre and Rocchesso (2014)](https://pubmed.ncbi.nlm.nih.gov/25234894/), vocal imitations
+were particularly useful for identifying unfamiliar effects. An imitation can specify whether
+the sound opens, pinches shut or disappears suddenly. The guitar can still supply the timbre.
