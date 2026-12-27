@@ -114,6 +114,17 @@ Pitch tracking has costs on chords, so start with the filter and check the failu
 
 ## Trying the sustained version
 
+The **Crystal** voice in [Water](TRANSFORMATIONS.md#playing-a-water-drop) tests the material of
+the whole note. A short, bright attack can leave a rounded pitch sweep clearly audible underneath.
+Here the string controls every ringing mode for the entire sustain. Some of those modes fall
+between the harmonics of the string. Their frequencies and decay times are design choices.
+
+Keep reverb at zero. First play the same bend through Crystal at both registers. Pick one register
+and change only **Bend**. At zero, a gradual bend leaves the ringing pitch nearly stationary.
+At full, all the modes move together. In between, the low modes can carry a bend while the
+higher ones resist it. Check the release as well as the pick. If the note seems to belong to a
+different instrument halfway through, a brighter attack alone is unlikely to help.
+
 The **Spread** voice in [Water](TRANSFORMATIONS.md#playing-a-water-drop) uses the vibrating string
 through the entire gesture. Start with a bend over a long note and turn Scoop to zero. Compare
 that with a short scoop followed by the same bend. The added pitch motion lasts a small fraction of

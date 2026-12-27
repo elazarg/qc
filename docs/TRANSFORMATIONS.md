@@ -215,10 +215,21 @@ offline Water tests use Node.js to run the processor without opening an audio de
 **Realization.** A small air bubble can drive the characteristic plink when a droplet falls into
 water. See [Phillips et al.](https://doi.org/10.1038/s41598-018-27913-0) and the model of
 [frequency, damping and pitch rise by van den Doel](https://repository.gatech.edu/bitstreams/d5d2bbeb-62d6-47fa-960d-8524b5a987ee/download).
-The guitar mapping is an artistic choice. The player offers two different ways of making
+The guitar mapping is an artistic choice. The player offers three different ways of making
 the sound respond to the hands.
 
-**Continuous string.** Spread is the default. The pitch estimate steers two filters throughout the
+**Ringing glass.** Crystal is the default. It measures one pitch, the strength of the string
+and the sharpness of the pick. These drive the entire sound of thirteen ringing modes. Several
+lie between harmonics and close pairs beat against each other. The input envelope is delayed
+18 ms to give the pitch estimate a head start. Muting the string takes away the energy of all
+the modes. Spread time sets the pace at which the upper tones grow wider and more prominent.
+
+Crystal starts an octave down. Choose **As played** to keep the original register. Turn **Bend**
+up to let all the modes follow the string closely. Lower it to steady the upper tones and reduce
+the amount of pitch movement in the lowest pair. Rapid pitch changes can be mistaken for a
+new note. The pitch estimate is continuous and the mode frequencies never snap to a note grid.
+
+**Continuous string.** In Spread the pitch estimate steers two filters throughout the
 note. A brief octave emphasis marks the pick. The focus then moves slowly across the harmonics
 while the stereo image opens. A bend can move that emphasis forward without a second pick.
 Spread time sets the pace. Scoop adds a brief pitch rise by varying the delay of the whole signal.
@@ -242,7 +253,7 @@ At zero Scoop the player's own bend remains. Reverb is independent and starts at
 
 **What to test.** Play a quiet note just after a loud one. Try a chord, a bend, and two rapid picks.
 The detector groups attacks within about 79 ms, so a strum can become one splash and a fast trill can
-lose a drop. The pitch estimate is for one note at its attack. A later bend or a slow swell may
+lose a drop. Tuned and Ripple estimate one pitch at the attack. A later bend or a slow swell may
 only come through Guitar mix. One fixed IR can reproduce the ringing of a particular drop. It
 cannot use the next pick to choose a new bubble size.
 

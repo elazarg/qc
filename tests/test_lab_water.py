@@ -95,6 +95,37 @@ class WaterTest(unittest.TestCase):
             self.assertGreater(np.std(segment), .03)
         self.assertLess(np.max(np.abs(y[42000:])), 1e-5)
 
+    def test_crystal_changes_the_whole_note_and_falls_silent_when_the_string_stops(self):
+        t = np.arange(48000)/48000
+        x = .1*np.sin(2*np.pi*330*t)
+        x[t<.1] = x[t>.8] = 0
+        y = process(x, spread=1.2, bend=35, octave=-1)
+        self.assertFalse(y[:4800+864].any())  # Nothing plays under the analysis delay.
+        self.assertLess(np.max(np.abs(y[42000:])), 1e-5)
+        for start in (6000, 24000):
+            segment = y[start:start+4800]
+            spectrum = np.abs(np.fft.rfft(segment*np.hanning(len(segment)), 48000))
+            self.assertAlmostEqual(np.argmax(spectrum), 165, delta=2)
+            # The off-harmonic ringing persists after the attack.
+            self.assertGreater(spectrum[790:800].max(), .08*spectrum.max())
+
+    def test_crystal_can_hold_the_attack_pitch_or_follow_the_full_bend_in_either_register(self):
+        t = np.arange(38400)/48000
+        hz = 330 + 42*np.clip((t-.35)/.20, 0, 1)
+        x = .1*np.sin(2*np.pi*np.cumsum(hz)/48000)
+        x[t<.1] = 0
+        for bend, octave, expected in [(0,-1,165), (100,-1,186), (100,0,372)]:
+            y = process(x, spread=1.2, bend=bend, octave=octave)
+            peak = np.argmax(abs(np.fft.rfft(y[-4800:]*np.hanning(4800), 48000)))
+            self.assertAlmostEqual(peak, expected, delta=2)
+
+    def test_crystal_reaches_the_next_quiet_note_even_when_the_strings_touch(self):
+        t = np.arange(16800)/48000
+        x = np.concatenate([.028*np.sin(2*np.pi*f*t)*np.exp(-3*t) for f in (330,349)])
+        y = process(x, spread=1.2, bend=35, octave=0)
+        peak = np.argmax(abs(np.fft.rfft(y[-4800:]*np.hanning(4800), 48000)))
+        self.assertAlmostEqual(peak, 349, delta=2)
+
     def test_the_added_scoop_changes_the_attack_but_leaves_the_held_pitch_alone(self):
         x = np.pad(.1*np.sin(np.arange(72000)*2*np.pi*400/48000), (4800,0))
         plain = process(x, spread=1.2, scoop=0)
@@ -104,17 +135,18 @@ class WaterTest(unittest.TestCase):
         self.assertLess(frequency(bent[5000:5800]),frequency(plain[5000:5800])-20)
         self.assertEqual(frequency(plain[-4800:]), frequency(bent[-4800:]))
 
-    def test_spread_opens_the_stereo_image_on_a_held_note_even_without_reverb(self):
+    def test_both_sustained_voices_widen_even_without_reverb_and_match_their_streams(self):
         x = np.pad(.1*np.sin(np.arange(72000)*2*np.pi*330/48000), (4800,0))
-        raw = run_js("""
+        for name, knobs in [('Spread', dict(scoop=85)), ('Crystal', dict(bend=35, octave=-1))]:
+            raw = run_js("""
 const a = new Float32Array(x.length), b = a.slice()
-new Water().process(x, a, b, voices.Spread)
+new Water().process(x, a, b, voices.""" + name + """)
 process.stdout.write(Buffer.concat([Buffer.from(a.buffer), Buffer.from(b.buffer)]))
 """, x)
-        a,b = np.frombuffer(raw,dtype='<f4').reshape(2,-1)
-        side = (a-b)/2
-        self.assertGreater(np.std(side[-4800:]), 3*np.std(side[4800:9600]))
-        np.testing.assert_array_equal(a,process(x, spread=1.2, scoop=85))
+            a,b = np.frombuffer(raw,dtype='<f4').reshape(2,-1)
+            side = (a-b)/2
+            self.assertGreater(np.std(side[-4800:]), 3*np.std(side[4800:9600]))
+            np.testing.assert_array_equal(a,process(x, spread=1.2, **knobs))
 
     def test_streaming_in_blocks_matches_the_wave_file_with_a_tail(self):
         x = pluck()

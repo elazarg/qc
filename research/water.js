@@ -2,6 +2,7 @@
 // all run this same sample stream. No note grid, sequencer or samples.
 const RATE = 48000
 const voices = {
+  Crystal: {spread: 1.2, bend: 35, octave: -1},
   Spread: {spread: 1.2, scoop: 85},
   Drop: {size: 50, lock: 0},
   Pool: {size: 84, lock: 0},
@@ -50,10 +51,76 @@ class Scoop {
   }
 }
 
-// The pitch estimate steers filters only. Every cycle still comes from the
-// string, including the instantaneous pitch of a slide, bend or vibrato.
-class Spread {
+// A bank of continuously vibrating modes. Each row gives the frequency
+// ratio, strength, decay time in ms and position in the widening image.
+// Close pairs beat against one another. The phases never reset on a pick.
+class Crystal {
   constructor() {
+    this.modes = [
+      [1,.41,0,0], [1.002,.072,0,1], [1.997,.092,350,.6],
+      [2.668,.144,330,-1], [2.681,.088,220,.48], [4.806,.202,186,.65],
+      [4.832,.075,123,-.83], [6.078,.085,176,-1], [7.536,.167,142,.65],
+      [10.71,.123,103,-.8], [14.27,.12,78,1], [18.848,.085,82,-.7],
+      [23.865,.075,47,.4]
+    ].map(([ratio,gain,ms,pan]) => ({
+      ratio, gain, pan, decay:ms ? Math.exp(-1000/(RATE*ms)) : 0, level:1, phase:0
+    }))
+    // Give the pitch estimator 18 ms of the attack before the force arrives.
+    this.delay = new Float64Array(Math.round(RATE*.018))
+    this.head = this.last = this.edge = this.amp = this.force = 0
+    this.base = this.settle = this.side = 0
+  }
+  tune(hz, jump, age) {
+    // Once the pick has passed, a quick step can also be a quiet new note.
+    // Follow it for a full 24 ms analysis window as the old note leaves.
+    if (!this.base || jump>(age<.105 ? .16 : .018)) this.settle = 4
+    if (this.settle || (age>.011 && age<.030)) this.base = hz
+    if (this.settle) this.settle--
+  }
+  tick(input, string, open, knobs, audible) {
+    const {age, pitch, motion} = string
+    const x = this.delay[this.head]
+    this.delay[this.head] = input
+    this.head = (this.head+1)%this.delay.length
+    this.edge += .009*(Math.abs(x-this.last)-this.edge)
+    this.last = x
+    this.amp += .005*(Math.abs(x)-this.amp)
+    this.force += .012*(this.amp-this.force)
+
+    // During a bend the lowest pair can flex while the upper modes move slowly.
+    if (!this.base) return 0
+    const bend = knobs.bend/100
+    this.base += .000057*bend*(pitch-this.base)
+    if (!audible) return 0
+    const scale = knobs.octave===-1 ? .5 : 1
+    const lower = this.base + bend*(pitch-this.base)
+    const upper = this.base + bend**6*(pitch-this.base)
+    const impact = clamp(.52+26*this.edge, .52,1.4)
+    const hold = .15+.45*(open+.18*motion)
+    const hit = Math.exp(-Math.max(0,age-.018)/.09)
+    let mid = 0, side = 0
+    for (const m of this.modes) {
+      const hz = m.ratio*scale*(m.decay ? upper : lower)
+      m.phase += 2*Math.PI*hz/RATE
+      if (m.phase>=2*Math.PI) m.phase -= 2*Math.PI
+      m.level = age<=.018 ? 1 : m.level*m.decay
+      const weight = m.decay ? .75*(hold+1.13*impact*m.level) : .80+.15*hit
+      const y = m.gain*Math.sin(m.phase)*weight*clamp((15400-hz)/4500,0,1)
+      mid += y
+      side += m.pan*y
+    }
+    // The entire sound follows the string, including the decay of each mode.
+    this.side = .68*open*this.force*side
+    return this.force*mid
+  }
+}
+
+// Both sustained voices read the same string. Spread filters the waveform.
+// Crystal uses only the measured pitch, strength and sharpness of the pick.
+class StringVoices {
+  constructor() {
+    this.crystal = new Crystal()
+    this.mix = null
     this.core = new Band()
     this.rim = new Band()
     this.scoop = new Scoop()
@@ -80,7 +147,9 @@ class Spread {
     if (hz && this.press>.002) {
       // Large jumps can mean a new string or a change in the strongest
       // partial. Only local pitch movement opens the filter like a bend.
-      if (Math.abs(Math.log2(hz/this.target)) > .13) this.anchor = hz
+      const jump = Math.abs(Math.log2(hz/this.target))
+      if (jump>.13) this.anchor = hz
+      this.crystal.tune(hz,jump,this.age)
       this.target = hz
     }
     this.anchor += .071*(this.target-this.anchor)
@@ -90,7 +159,7 @@ class Spread {
     this.track(input)
     if (picked) {
       this.age = 0
-      this.scoop.speed = (knobs.scoop/100)*.31
+      this.scoop.speed = ((knobs.scoop ?? 0)/100)*.31
     }
     this.pitch += .003*(this.target-this.pitch)
     this.motion += .001*(this.moving-this.motion)
@@ -106,6 +175,10 @@ class Spread {
     this.press += .002*(level-this.press)
     const gain = .93/Math.sqrt(.022 + this.press)
     const x = input*gain
+    const wanted = Number(knobs.bend!==undefined)
+    if (this.mix===null) this.mix = wanted
+    this.mix += clamp(wanted-this.mix,-.004,.004)
+    const crystal = this.crystal.tick(x,this,open,wanted ? knobs : voices.Crystal,this.mix>0)
     const core = this.core.tick(x, this.pitch, .62)
     // Smooth asymmetric compression supplies harmonics even near a pure
     // fundamental. The moving band selects different parts of that spectrum.
@@ -123,8 +196,8 @@ class Spread {
     this.midDC += .004*(body-this.midDC)
     this.sideDC += .004*(side-this.sideDC)
     const y = this.scoop.tick(body-this.midDC,side-this.sideDC)
-    this.side = this.scoop.width
-    return y
+    this.side = this.mix*this.crystal.side + (1-this.mix)*this.scoop.width
+    return this.mix*crystal + (1-this.mix)*y
   }
 }
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
@@ -238,8 +311,8 @@ class Space {
 class Water {
   constructor() {
     this.room = new Space()
-    this.flow = new Spread()
-    this.blend = 0
+    this.flow = new StringVoices()
+    this.blend = null
     this.bubbles = Array.from({length:12}, () => new Bubble())
     this.next = 0
     this.low = this.body = this.air = this.attack = this.level = 0
@@ -280,6 +353,7 @@ class Water {
   process(input, left, right, knobs) {
     const trim = 10**((knobs.gain || 0)/20)
     const spreading = !!knobs.spread
+    if (this.blend===null) this.blend = Number(spreading)
     const strings = (knobs.strings || 0)/100, space = (knobs.space || 0)/100
     for (let i=0; i<left.length; i++) {
       this.trim += .01*(trim - this.trim)
