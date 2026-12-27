@@ -50,12 +50,13 @@
   #save,#start{color:white;background:#105f5d;border-color:transparent}
   #save:hover,#start:hover{background:#174c50}
   [hidden]{display:none!important}
+  @media(max-width:800px){
+    #voices{display:grid;grid-template-columns:repeat(4,1fr)}
+    #voices button{padding:8px 3px}
+  }
   @media(max-width:640px){
     .player{padding:16px}.tabs,.row{gap:5px}
     button,.file,select{padding:8px 10px}
-    #voices{display:grid;grid-template-columns:repeat(4,1fr)}
-    #voices button{padding:8px 3px}
-    #voices button:last-child{grid-column:span 2}
     .transport{gap:9px;margin-top:9px}
     #play{min-width:72px;font-size:14px}#time{display:none}
     #about{max-width:100%;font-size:13px}
@@ -79,7 +80,7 @@
     <canvas id="pool" width="1100" height="430" aria-hidden="true"></canvas>
     <h1>Water</h1>
     <div class="tabs" id="voices">
-      <button>Crystal</button><button>Spread</button><button>Tuned</button><button>Drop</button><button>Pool</button><button>Ripple</button><button>Dry</button>
+      <button>Cavity</button><button>Spread</button><button>Tuned</button><button>Drop</button><button>Pool</button><button>Ripple</button><button>Crystal</button><button>Dry</button>
     </div>
     <p id="about"></p>
     <div class="transport">
@@ -93,6 +94,8 @@
     </div>
   </section>
   <div class="controls">
+    <label>Motion <select id="sweep"><option value="1">Rise</option><option value="0">Still</option><option value="-1">Fall</option></select></label>
+    <label>Puff <output for="puff"></output><input id="puff" type="range" value="65"></label>
     <label>Spread time <output for="duration"></output><input id="duration" type="range" value="60"></label>
     <label>Bend <output for="bend"></output><input id="bend" type="range" value="35"></label>
     <label>Register <select id="octave"><option value="-1">Octave down</option><option value="0">As played</option></select></label>
@@ -113,7 +116,8 @@
     </div>
     <label class="live">Input gain <input id="gain" type="range" min="-12" max="36" value="12"><output for="gain">+12 dB</output></label>
     <p>Pick one note, mute it, then pick more softly. Raise input gain if the softer pick doesn’t make a drop. Tuned and Ripple follow the pitch at the attack. If a chord has no clear pitch they fall back to a free drop. Live audio stays on this computer and isn’t saved.</p>
-    <p>Play one note at a time with Crystal or Spread. Spread time sets how slowly the tone widens. In Crystal, turn Bend down to steady the pitch or up to follow your fingers more closely. Crystal waits 18 ms to estimate pitch. In Spread, Scoop adds a quick pitch rise.</p>
+    <p>In Cavity, the pick pushes air into a hollow space. Puff sets the strength of that push. Motion changes how the resonance moves at contact. Still holds its frequency steady through the note. Cavity waits 24 ms to estimate pitch.</p>
+    <p>Play one note at a time with Cavity, Crystal or Spread. Spread time sets how slowly the tone widens. In Crystal, turn Bend down to steady the pitch or up to follow your fingers more closely. Crystal waits 18 ms to estimate pitch. In Spread, Scoop adds a quick pitch rise.</p>
   </details>
   <footer>
     <span>48 kHz stereo · 24 bit · Local processing</span>
@@ -127,9 +131,10 @@
 <script>
 'use strict'
 const $ = id => document.getElementById(id)
-const controls = ['size','strings','space','duration','bend','scoop']
+const controls = ['size','strings','space','duration','bend','scoop','puff']
 const clips = JSON.parse($('data').textContent)
 const hints = {
+  Cavity: 'The pick makes a short puff. The string keeps the cavity ringing.',
   Crystal: 'Bend controls how closely the ringing glass follows your fingers.',
   Spread: 'Scoop adds a quick pitch rise to your own bend.',
   Tuned: 'Follow your pitch at 1× or go an octave up at 2×.',
@@ -145,7 +150,8 @@ const ripples = []
 function knobs() {
   const value = +$('size').value, lock = voices[active].lock
   const spread = .15*2**(+$('duration').value/20)
-  const shape = active==='Crystal' ? {spread, bend:+$('bend').value, octave:+$('octave').value} :
+  const shape = active==='Cavity' ? {spread, sweep:+$('sweep').value, puff:+$('puff').value} :
+    active==='Crystal' ? {spread, bend:+$('bend').value, octave:+$('octave').value} :
     active==='Spread' ? {spread, scoop:+$('scoop').value} :
     {size:lock ? 100-value : value, lock, strings:+$('strings').value}
   return {...shape, space:+$('space').value,
@@ -153,8 +159,9 @@ function knobs() {
 }
 function update() {
   for (const id of controls) $(id).previousElementSibling.value = $(id).value + '%'
-  const flow = active==='Spread' || active==='Crystal'
+  const flow = !!voices[active].spread
   $('duration').parentElement.hidden = !flow
+  for (const id of ['sweep','puff']) $(id).parentElement.hidden = active!=='Cavity'
   $('scoop').parentElement.hidden = active!=='Spread'
   for (const id of ['bend','octave']) $(id).parentElement.hidden = active!=='Crystal'
   for (const id of ['size','strings']) $(id).parentElement.hidden = flow
@@ -190,7 +197,7 @@ function voice(name) {
   update()
 }
 for (const b of $('voices').children) b.onclick = () => voice(b.textContent)
-for (const id of [...controls,'octave']) $(id).oninput = () => { bypass = false; update() }
+for (const id of [...controls,'octave','sweep']) $(id).oninput = () => { bypass = false; update() }
 $('gain').oninput = update
 $('volume').oninput = () => {
   if (master) master.gain.setTargetAtTime(volume(), context.currentTime, .012)
@@ -394,7 +401,7 @@ function draw(now) {
   } else $('time').textContent = ''
   requestAnimationFrame(draw)
 }
-voice('Crystal')
+voice('Cavity')
 requestAnimationFrame(draw)
 </script>
 </html>

@@ -82,18 +82,51 @@ class WaterTest(unittest.TestCase):
         self.assertGreater(np.linalg.norm(c-a), .1)
         np.testing.assert_allclose(b-a, (c-a)*.5, atol=1e-7)
 
-    def test_spread_follows_a_bend_after_the_pick_and_stops_when_the_string_stops(self):
+    def test_the_cavity_moves_at_contact_then_returns_to_the_played_pitch(self):
+        def peak(segment):
+            return np.argmax(abs(np.fft.rfft(segment*np.hanning(len(segment)), 48000)))
+
+        for sweep in (-1, 0, 1):
+            y = process(pluck(), spread=1.2, sweep=sweep, puff=65)
+            start = 4800 + 1152  # The whole signal waits for the same 24 ms.
+            self.assertFalse(y[:start].any())
+            note = y[start:]
+            early, late = peak(note[:350]), peak(note[290:690])
+            if sweep:
+                self.assertGreater(sweep*(late-early), 30)
+            else:
+                self.assertAlmostEqual(early, 660, delta=6)
+                self.assertAlmostEqual(late, 660, delta=6)
+            self.assertAlmostEqual(peak(note[3900:7100]), 330, delta=2)
+
+    def test_puff_changes_only_the_attack_and_silence_cannot_excite_the_cavity(self):
+        loud, quiet = [process(pluck(), spread=1.2, sweep=1, puff=p) for p in (65,0)]
+        self.assertGreater(np.linalg.norm(loud-quiet), 1)
+        np.testing.assert_allclose(loud[11000:], quiet[11000:], atol=1e-7)
+        self.assertFalse(process(np.zeros(12000), spread=1.2, sweep=1, puff=100).any())
+
+    def test_even_a_still_cavity_retunes_for_each_new_pick(self):
+        second = np.pad(.2*np.sin(2*np.pi*435*np.arange(24000)/48000), (4800, 0))
+        y = process(np.concatenate([pluck(), second]), spread=1.2, sweep=0, puff=65)
+        for offset, expected in [(0,660), (len(pluck()),870)]:
+            start = offset + 4800 + 1152
+            segment = y[start:start+680]
+            peak = np.argmax(abs(np.fft.rfft(segment*np.hanning(len(segment)), 48000)))
+            self.assertAlmostEqual(peak, expected, delta=4)
+
+    def test_the_filtered_string_follows_a_bend_and_stops_when_the_string_stops(self):
         t = np.arange(48000)/48000
         freq = 330 + 42*np.clip((t-.35)/.20, 0, 1)
         x = .1*np.sin(2*np.pi*np.cumsum(freq)/48000)
         x[t<.1] = x[t>.8] = 0
-        y = process(x, spread=1.2, scoop=85)
-        for start, expected in [(.25,330),(.65,372)]:
-            segment = y[round(start*48000):round(start*48000)+3840]
-            peak = np.argmax(abs(np.fft.rfft(segment*np.hanning(len(segment)),48000)))
-            self.assertAlmostEqual(peak, expected, delta=4)
-            self.assertGreater(np.std(segment), .03)
-        self.assertLess(np.max(np.abs(y[42000:])), 1e-5)
+        for knobs in [dict(scoop=85), dict(sweep=1, puff=65)]:
+            y = process(x, spread=1.2, **knobs)
+            for start, expected in [(.25,330),(.65,372)]:
+                segment = y[round(start*48000):round(start*48000)+3840]
+                peak = np.argmax(abs(np.fft.rfft(segment*np.hanning(len(segment)),48000)))
+                self.assertAlmostEqual(peak, expected, delta=4)
+                self.assertGreater(np.std(segment), .03)
+            self.assertLess(np.max(np.abs(y[42000:])), 1e-5)
 
     def test_crystal_changes_the_whole_note_and_falls_silent_when_the_string_stops(self):
         t = np.arange(48000)/48000
@@ -135,9 +168,10 @@ class WaterTest(unittest.TestCase):
         self.assertLess(frequency(bent[5000:5800]),frequency(plain[5000:5800])-20)
         self.assertEqual(frequency(plain[-4800:]), frequency(bent[-4800:]))
 
-    def test_both_sustained_voices_widen_even_without_reverb_and_match_their_streams(self):
+    def test_sustained_voices_widen_even_without_reverb_and_match_their_streams(self):
         x = np.pad(.1*np.sin(np.arange(72000)*2*np.pi*330/48000), (4800,0))
-        for name, knobs in [('Spread', dict(scoop=85)), ('Crystal', dict(bend=35, octave=-1))]:
+        for name, knobs in [('Spread', dict(scoop=85)), ('Crystal', dict(bend=35, octave=-1)),
+                            ('Cavity', dict(sweep=1, puff=65))]:
             raw = run_js("""
 const a = new Float32Array(x.length), b = a.slice()
 new Water().process(x, a, b, voices.""" + name + """)

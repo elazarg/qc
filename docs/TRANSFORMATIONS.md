@@ -197,8 +197,8 @@ playing and what the player heard.
 ## Playing a water drop
 
 **Intention.** Each pick should sound like a drop hitting water. Keep the timing, strength and
-texture of the attack. A string left ringing should make one drop. Let the player choose how much
-of a slide or bend to hear behind it.
+texture of the attack. A string left ringing should make one drop. Can the drop itself carry
+a slide or a bend as the note spreads out?
 
 Run the [Water page builder](../research/water.py) with a new output folder. Optionally append
 paths to dry 48 kHz WAV files to embed them. Treat the resulting page like the recordings themselves.
@@ -215,10 +215,21 @@ offline Water tests use Node.js to run the processor without opening an audio de
 **Realization.** A small air bubble can drive the characteristic plink when a droplet falls into
 water. See [Phillips et al.](https://doi.org/10.1038/s41598-018-27913-0) and the model of
 [frequency, damping and pitch rise by van den Doel](https://repository.gatech.edu/bitstreams/d5d2bbeb-62d6-47fa-960d-8524b5a987ee/download).
-The guitar mapping is an artistic choice. The player offers three different ways of making
+The guitar mapping is an artistic choice. The player offers four different ways of making
 the sound respond to the hands.
 
-**Ringing glass.** Crystal is the default. It measures one pitch, the strength of the string
+**Moving cavity.** Cavity is the default. A sharp change in the string makes a brief puff.
+The puff and the continuing string drive one resonant filter. The first 24 ms of the pick
+set its center near twice the estimated pitch, limited to 410–1800 Hz. An uncertain estimate
+gives 900 Hz. The whole signal waits 24 ms for this estimate. Bends then pass through in
+the string waveform. The filter gradually broadens and its stereo image widens.
+
+**Motion** sets the initial direction of the resonance. Rise starts below the center and
+Fall starts above it. Both then move up slowly. Still holds the center fixed for the note
+while retaining the changes in damping and stereo width. **Puff** scales the initial push.
+**Spread time** sets the pace of the slower movement. Reverb starts at zero.
+
+**Ringing glass.** Crystal measures one pitch, the strength of the string
 and the sharpness of the pick. These drive the entire sound of thirteen ringing modes. Several
 lie between harmonics and close pairs beat against each other. The input envelope is delayed
 18 ms to give the pitch estimate a head start. Muting the string takes away the energy of all

@@ -2,6 +2,7 @@
 // all run this same sample stream. No note grid, sequencer or samples.
 const RATE = 48000
 const voices = {
+  Cavity: {spread: 1.2, sweep: 1, puff: 65},
   Crystal: {spread: 1.2, bend: 35, octave: -1},
   Spread: {spread: 1.2, scoop: 85},
   Drop: {size: 50, lock: 0},
@@ -115,12 +116,61 @@ class Crystal {
   }
 }
 
-// Both sustained voices read the same string. Spread filters the waveform.
-// Crystal uses only the measured pitch, strength and sharpness of the pick.
+// A mouth clap suggests a puff of air entering a changing cavity. The
+// initial pressure and the vibrating string both drive the same filter.
+class Cavity {
+  constructor() {
+    this.band = new Band()
+    this.delay = new Float64Array(Math.round(.024*RATE))
+    this.head = this.wait = this.last = this.side = this.midDC = this.sideDC = 0
+    this.age = 1
+    this.center = 900
+    this.sweep = null
+  }
+  tick(input, picked, string, knobs) {
+    // Keep the previous note moving while we collect one analysis window.
+    // Even an ambiguous pick gets a cavity, tuned to a neutral frequency.
+    if (this.wait && --this.wait===0) {
+      const hz = string.estimateHz()
+      this.center = hz ? clamp(2*hz,410,1800) : 900
+      this.age = 0
+    }
+    if (picked) this.wait = this.delay.length
+    const x = this.delay[this.head]
+    this.delay[this.head] = input
+    this.head = (this.head+1)%this.delay.length
+    const edge = Math.abs(x-this.last)
+    this.last = x
+
+    // The short movement at contact and slow reopening have separate clocks.
+    // Still holds the center steady while retaining the change in damping.
+    this.sweep ??= knobs.sweep
+    this.sweep += .004*(knobs.sweep-this.sweep)
+    const contact = Math.exp(-this.age/.013)
+    const open = 1-Math.exp(-1.8*this.age/string.length)
+    const hz = this.center*(1-.32*this.sweep*contact+.44*Math.abs(this.sweep)*open)
+    const width = .032+.67*(1-contact)**3+.25*open
+    const puff = 1.2*knobs.puff*Math.exp(-this.age/.00065)*Math.tanh(19*edge)
+    const pressure = Math.tanh(1.6*x+.22)-Math.tanh(.22)
+    const y = this.band.tick(puff+(1-.30*contact)*pressure,hz,width)
+    this.age += 1/RATE
+
+    // Take both stereo components from the same two filter states.
+    const low = width*this.band.low
+    const mid = y+.98*low
+    this.midDC += .004*(mid-this.midDC)
+    this.sideDC += .004*(low-this.sideDC)
+    this.side = .075*open*(low-this.sideDC)
+    return .32*(mid-this.midDC)
+  }
+}
+
+// The three sustained voices share the string analysis and crossfade in place.
 class StringVoices {
   constructor() {
     this.crystal = new Crystal()
-    this.mix = null
+    this.cavity = new Cavity()
+    this.crystalMix = this.cavityMix = null
     this.core = new Band()
     this.rim = new Band()
     this.scoop = new Scoop()
@@ -133,6 +183,11 @@ class StringVoices {
     this.midDC = this.sideDC = 0
     this.length = 1.2
   }
+  estimateHz() {
+    for (let i=0; i<this.frame.length; i++)
+      this.frame[i] = this.history[(this.pos+i)%this.history.length]
+    return fundamental(this.frame,this.score)
+  }
   track(x) {
     this.sum += x
     if (++this.n < 6) return
@@ -141,9 +196,7 @@ class StringVoices {
     this.sum = 0
     this.pos = (this.pos+1) % this.history.length
     if (this.pos%48) return
-    for (let i=0; i<this.frame.length; i++)
-      this.frame[i] = this.history[(this.pos+i)%this.history.length]
-    const hz = fundamental(this.frame,this.score)
+    const hz = this.estimateHz()
     if (hz && this.press>.002) {
       // Large jumps can mean a new string or a change in the strongest
       // partial. Only local pitch movement opens the filter like a bend.
@@ -175,10 +228,15 @@ class StringVoices {
     this.press += .002*(level-this.press)
     const gain = .93/Math.sqrt(.022 + this.press)
     const x = input*gain
-    const wanted = Number(knobs.bend!==undefined)
-    if (this.mix===null) this.mix = wanted
-    this.mix += clamp(wanted-this.mix,-.004,.004)
-    const crystal = this.crystal.tick(x,this,open,wanted ? knobs : voices.Crystal,this.mix>0)
+    const glass = Number(knobs.bend!==undefined)
+    const mouth = Number(knobs.sweep!==undefined)
+    this.crystalMix ??= glass
+    this.cavityMix ??= mouth
+    this.crystalMix += clamp(glass-this.crystalMix,-.004,.004)
+    this.cavityMix += clamp(mouth-this.cavityMix,-.004,.004)
+    const spreadMix = 1-this.crystalMix-this.cavityMix
+    const crystal = this.crystal.tick(x,this,open,glass ? knobs : voices.Crystal,this.crystalMix>0)
+    const cavity = this.cavity.tick(x,picked,this,mouth ? knobs : voices.Cavity)
     const core = this.core.tick(x, this.pitch, .62)
     // Smooth asymmetric compression supplies harmonics even near a pure
     // fundamental. The moving band selects different parts of that spectrum.
@@ -196,8 +254,8 @@ class StringVoices {
     this.midDC += .004*(body-this.midDC)
     this.sideDC += .004*(side-this.sideDC)
     const y = this.scoop.tick(body-this.midDC,side-this.sideDC)
-    this.side = this.mix*this.crystal.side + (1-this.mix)*this.scoop.width
-    return this.mix*crystal + (1-this.mix)*y
+    this.side = this.cavityMix*this.cavity.side + this.crystalMix*this.crystal.side + spreadMix*this.scoop.width
+    return this.cavityMix*cavity + this.crystalMix*crystal + spreadMix*y
   }
 }
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))

@@ -114,6 +114,19 @@ Pitch tracking has costs on chords, so start with the filter and check the failu
 
 ## Trying the sustained version
 
+The **Cavity** voice takes its cue from mouth clapping. In the
+[performance instructions for Maya Verlaak's *Scacciare Pensieri*](https://maya.ricercata.org/verlag%20scorepictures/ScacciarePensieri%28p1-4%29.pdf#page=4),
+the hands direct a puff of air toward the mouth and the player shapes the mouth to choose
+a pitch. The guitar experiment borrows this division of work. Pick texture sets the pressure
+pulse, the note tunes a single resonance, and the string continues to feed it. The sweep
+directions and timings are hypotheses about the gesture, without measurements of a mouth.
+
+Compare Rise, Still and Fall on the same two picks. First focus on the instant of contact.
+Then listen to the bend after the attack. Which version sounds like a single object changing
+shape? Set Puff to zero to check how much of the effect survives without the pressure pulse.
+Leave reverb off throughout. A mute before 24 ms can still be heard later because the filter
+processes the entire waveform with that delay.
+
 The **Crystal** voice in [Water](TRANSFORMATIONS.md#playing-a-water-drop) tests the material of
 the whole note. A short, bright attack can leave a rounded pitch sweep clearly audible underneath.
 Here the string controls every ringing mode for the entire sustain. Some of those modes fall
