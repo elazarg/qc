@@ -215,7 +215,16 @@ offline Water tests use Node.js to run the processor without opening an audio de
 **Realization.** A small air bubble can drive the characteristic plink when a droplet falls into
 water. See [Phillips et al.](https://doi.org/10.1038/s41598-018-27913-0) and the model of
 [frequency, damping and pitch rise by van den Doel](https://repository.gatech.edu/bitstreams/d5d2bbeb-62d6-47fa-960d-8524b5a987ee/download).
-The guitar mapping is an artistic choice.
+The guitar mapping is an artistic choice. The player offers two different ways of making
+the sound respond to the hands.
+
+**Continuous string.** Spread is the default. The pitch estimate steers two filters throughout the
+note. A brief octave emphasis marks the pick. The focus then moves slowly across the harmonics
+while the stereo image opens. A bend can move that emphasis forward without a second pick.
+Spread time sets the pace. Scoop adds a brief pitch rise by varying the delay of the whole signal.
+At zero Scoop the player's own bend remains. Reverb is independent and starts at zero.
+
+**Triggered bubble.** The other four voices use the following steps.
 
 1. Follow the full signal and its high frequencies at different speeds. A rise in either band or
    a quick return after the pick damps a string can start a drop. Pass a short burst of actual

@@ -2,10 +2,130 @@
 // all run this same sample stream. No note grid, sequencer or samples.
 const RATE = 48000
 const voices = {
+  Spread: {spread: 1.2, scoop: 85},
   Drop: {size: 50, lock: 0},
   Pool: {size: 84, lock: 0},
   Tuned: {size: 50, lock: .54},
   Ripple: {size: 50, lock: .27}
+}
+
+// Bandpass and quadrature outputs of one continuously driven state variable
+// filter. The integrators keep their state when the center or damping moves.
+class Band {
+  constructor() {
+    this.s1 = this.s2 = 0
+  }
+  tick(x, hz, width) {
+    const g = Math.tan(Math.PI/RATE * Math.min(7800,hz))
+    const band = (this.s1 + g*(x-this.s2))/(1+g*(width+g))
+    const low = this.s2 + g*band
+    this.s1 = 2*band - this.s1
+    this.s2 = 2*low - this.s2
+    this.low = low
+    return width*band
+  }
+}
+
+// Let the attack change the pitch of the string itself for an instant.
+// Delay grows, then shrinks smoothly to zero. Fractional reads avoid
+// stepping the pitch. The two channels share the same time trajectory.
+class Scoop {
+  constructor() {
+    this.mid = new Float32Array(1024)
+    this.side = new Float32Array(1024)
+    this.pos = this.speed = this.delay = 0
+  }
+  tick(mid, side) {
+    const k = this.pos
+    this.mid[k] = mid
+    this.side[k] = side
+    this.pos = (k+1)&1023
+    const delay = this.delay
+    const i = (k-Math.floor(delay))&1023, j = (i-1)&1023
+    const a = delay-Math.floor(delay)
+    this.width = this.side[i] + a*(this.side[j]-this.side[i])
+    this.delay = .99989*(this.delay+this.speed)
+    this.speed *= .9986
+    return this.mid[i] + a*(this.mid[j]-this.mid[i])
+  }
+}
+
+// The pitch estimate steers filters only. Every cycle still comes from the
+// string, including the instantaneous pitch of a slide, bend or vibrato.
+class Spread {
+  constructor() {
+    this.core = new Band()
+    this.rim = new Band()
+    this.scoop = new Scoop()
+    this.history = new Float64Array(192)
+    this.frame = new Float64Array(192)
+    this.score = new Float64Array(107)
+    this.pos = this.n = this.sum = this.motion = this.moving = 0
+    this.pitch = this.target = this.anchor = 400
+    this.age = this.press = this.side = 0
+    this.midDC = this.sideDC = 0
+    this.length = 1.2
+  }
+  track(x) {
+    this.sum += x
+    if (++this.n < 6) return
+    this.n = 0
+    this.history[this.pos] = this.sum
+    this.sum = 0
+    this.pos = (this.pos+1) % this.history.length
+    if (this.pos%48) return
+    for (let i=0; i<this.frame.length; i++)
+      this.frame[i] = this.history[(this.pos+i)%this.history.length]
+    const hz = fundamental(this.frame,this.score)
+    if (hz && this.press>.002) {
+      // Large jumps can mean a new string or a change in the strongest
+      // partial. Only local pitch movement opens the filter like a bend.
+      if (Math.abs(Math.log2(hz/this.target)) > .13) this.anchor = hz
+      this.target = hz
+    }
+    this.anchor += .071*(this.target-this.anchor)
+    this.moving = clamp(Math.abs(Math.log2(this.target/this.anchor))*10,0,1)
+  }
+  tick(input, level, picked, knobs) {
+    this.track(input)
+    if (picked) {
+      this.age = 0
+      this.scoop.speed = (knobs.scoop/100)*.31
+    }
+    this.pitch += .003*(this.target-this.pitch)
+    this.motion += .001*(this.moving-this.motion)
+    this.length += .001*(knobs.spread-this.length)
+    this.age += 1/RATE
+    const t = this.age/this.length
+    const open = 1-Math.exp(-1.8*t)
+    // A fast rise at contact flows into a slower widening sweep. A bend
+    // brings that movement forward without restarting the attack.
+    const hit = Math.exp(-this.age/.026)
+    const reach = open + .21*this.motion
+    const center = 1.20 + 2.10*reach + 1.08*hit
+    this.press += .002*(level-this.press)
+    const gain = .93/Math.sqrt(.022 + this.press)
+    const x = input*gain
+    const core = this.core.tick(x, this.pitch, .62)
+    // Smooth asymmetric compression supplies harmonics even near a pure
+    // fundamental. The moving band selects different parts of that spectrum.
+    const rich = Math.tanh(2.4*x + .53) - Math.tanh(.53)
+    const width = .15+.26*open
+    const rim = this.rim.tick(rich, this.pitch*center, width)
+    // The two phases of the same filtered vibration yield its octave.
+    // It rises with the pick, folds into the note and opens out again.
+    const q = .62*this.core.low
+    const octave = (core*core - q*q)/(.18+Math.sqrt(core*core + q*q))
+    const body = (.35+.08*hit)*core + (.13+.25*reach)*rim + (1.75*hit+.24*open)*octave
+    const side = .23*open*width*this.rim.low
+    // Asymmetric shaping and the octave calculation also make a slowly
+    // varying offset. Keep it out of both the center and the stereo image.
+    this.midDC += .004*(body-this.midDC)
+    this.sideDC += .004*(side-this.sideDC)
+    const y = this.scoop.tick(body-this.midDC,side-this.sideDC)
+    this.side = this.scoop.width
+    return y
+  }
 }
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
 
@@ -118,6 +238,8 @@ class Space {
 class Water {
   constructor() {
     this.room = new Space()
+    this.flow = new Spread()
+    this.blend = 0
     this.bubbles = Array.from({length:12}, () => new Bubble())
     this.next = 0
     this.low = this.body = this.air = this.attack = this.level = 0
@@ -157,6 +279,7 @@ class Water {
   }
   process(input, left, right, knobs) {
     const trim = 10**((knobs.gain || 0)/20)
+    const spreading = !!knobs.spread
     const strings = (knobs.strings || 0)/100, space = (knobs.space || 0)/100
     for (let i=0; i<left.length; i++) {
       this.trim += .01*(trim - this.trim)
@@ -181,12 +304,14 @@ class Water {
       this.dipHigh += .005*(this.edge - this.dipHigh)
       const picked = this.edge > .22*this.attack && this.edge > .0014 + 1.53*this.dipHigh &&
                      this.attack > .005 + 1.34*this.dip
+      const onset = !this.wait &&
+        (this.attack > .011 + 1.95*this.level || this.edge > .0036 + 2.19*this.bed || picked)
       if (this.wait) this.wait--
-      else if (this.attack > .011 + 1.95*this.level || this.edge > .0036 + 2.19*this.bed || picked) {
+      if (onset) {
         this.wait = 3800
-        this.size = knobs.size/100
+        this.size = (knobs.size ?? 50)/100
         this.lock = knobs.lock
-        this.count = this.lock ? this.wave.length*6 : this.pressure.length
+        this.count = spreading ? 0 : this.lock ? this.wave.length*6 : this.pressure.length
         this.at = 0
         this.wave.fill(0)
         this.total = this.mass = this.power = this.change = this.moment = 0
@@ -216,12 +341,15 @@ class Water {
       this.air += (.043 + .17*this.bloom)*(this.low - this.air)
       const sustain = Math.tanh(4.5*(this.air + .65*(this.air - this.body)))
       const wet = plink*(1-.45*this.mix) + contact + .56*this.mix*sustain*(1-this.splash)
-      const direct = .93*Math.tanh(1.35*wet)
+      this.blend += .006*(Number(spreading)-this.blend)
+      const flow = this.flow.tick(this.low, this.level, onset, spreading ? knobs : voices.Spread)
+      const direct = .93*Math.tanh(1.35*(this.blend*flow + (1-this.blend)*wet))
+      const side = this.blend*(1-this.bypass)*this.flow.side
       this.room.tick(direct)
       const main = this.bypass*x + (1-this.bypass)*direct
       const send = (1-this.bypass)*this.space
-      left[i] = clamp(main + send*this.room.left, -1, 1)
-      right[i] = clamp(main + send*this.room.right, -1, 1)
+      left[i] = clamp(main + side + send*this.room.left, -1, 1)
+      right[i] = clamp(main - side + send*this.room.right, -1, 1)
     }
   }
 }

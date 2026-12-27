@@ -77,7 +77,7 @@ then dies away. Those differences can make the two contributions easy to hear se
 An octave relationship alone cannot guarantee that they fuse. Conversely, several parallel DSP
 branches can support one perceived event if their evolution is coordinated.
 
-The current [Water processor](../research/water.js) makes a pressure pulse from the first 12 ms.
+The bubble voices in the [Water processor](../research/water.js) make a pressure pulse from the first 12 ms.
 Tuned and Ripple also estimate the period over the first 24 ms. After that, most of the resonant
 output runs autonomously. The filtered string path can carry a later bend independently. This
 is a concrete explanation for how an effect can feel triggered without involving MIDI at all.
@@ -111,6 +111,19 @@ This is a testable intention. A moving filter over the input is a cheap first re
 When there are too few strong harmonics it may merely make the note quieter. A complementary
 approach is to redistribute energy between neighboring partials that follow the string.
 Pitch tracking has costs on chords, so start with the filter and check the failures explicitly.
+
+## Trying the sustained version
+
+The **Spread** voice in [Water](TRANSFORMATIONS.md#playing-a-water-drop) uses the vibrating string
+through the entire gesture. Start with a bend over a long note and turn Scoop to zero. Compare
+that with a short scoop followed by the same bend. The added pitch motion lasts a small fraction of
+the time allowed for the harmonics to spread. A fast bend also changes the filter emphasis. Check
+whether that makes the gesture more coherent or exaggerates it.
+
+Listen in mono as well as stereo. The widening side signal cancels when summed to mono, while
+the changing tone remains. The effect estimates one predominant period at a time. A chord can
+steer it toward a different harmonic. The spread follows elapsed time since a detected pick,
+so a live note might end before the full movement is heard.
 
 ## Small experiments that distinguish the interpretations
 

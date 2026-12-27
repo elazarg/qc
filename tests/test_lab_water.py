@@ -82,6 +82,40 @@ class WaterTest(unittest.TestCase):
         self.assertGreater(np.linalg.norm(c-a), .1)
         np.testing.assert_allclose(b-a, (c-a)*.5, atol=1e-7)
 
+    def test_spread_follows_a_bend_after_the_pick_and_stops_when_the_string_stops(self):
+        t = np.arange(48000)/48000
+        freq = 330 + 42*np.clip((t-.35)/.20, 0, 1)
+        x = .1*np.sin(2*np.pi*np.cumsum(freq)/48000)
+        x[t<.1] = x[t>.8] = 0
+        y = process(x, spread=1.2, scoop=85)
+        for start, expected in [(.25,330),(.65,372)]:
+            segment = y[round(start*48000):round(start*48000)+3840]
+            peak = np.argmax(abs(np.fft.rfft(segment*np.hanning(len(segment)),48000)))
+            self.assertAlmostEqual(peak, expected, delta=4)
+            self.assertGreater(np.std(segment), .03)
+        self.assertLess(np.max(np.abs(y[42000:])), 1e-5)
+
+    def test_the_added_scoop_changes_the_attack_but_leaves_the_held_pitch_alone(self):
+        x = np.pad(.1*np.sin(np.arange(72000)*2*np.pi*400/48000), (4800,0))
+        plain = process(x, spread=1.2, scoop=0)
+        bent = process(x, spread=1.2, scoop=85)
+        def frequency(y):
+            return np.argmax(abs(np.fft.rfft(y*np.hanning(len(y)),48000)))
+        self.assertLess(frequency(bent[5000:5800]),frequency(plain[5000:5800])-20)
+        self.assertEqual(frequency(plain[-4800:]), frequency(bent[-4800:]))
+
+    def test_spread_opens_the_stereo_image_on_a_held_note_even_without_reverb(self):
+        x = np.pad(.1*np.sin(np.arange(72000)*2*np.pi*330/48000), (4800,0))
+        raw = run_js("""
+const a = new Float32Array(x.length), b = a.slice()
+new Water().process(x, a, b, voices.Spread)
+process.stdout.write(Buffer.concat([Buffer.from(a.buffer), Buffer.from(b.buffer)]))
+""", x)
+        a,b = np.frombuffer(raw,dtype='<f4').reshape(2,-1)
+        side = (a-b)/2
+        self.assertGreater(np.std(side[-4800:]), 3*np.std(side[4800:9600]))
+        np.testing.assert_array_equal(a,process(x, spread=1.2, scoop=85))
+
     def test_streaming_in_blocks_matches_the_wave_file_with_a_tail(self):
         x = pluck()
         data = run_js('process.stdout.write(Buffer.from(renderWav(x, voices.Drop)))', x)
