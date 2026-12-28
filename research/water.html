@@ -95,7 +95,7 @@
   </section>
   <div class="controls">
     <label>Motion <select id="sweep"><option value="hand">Your bend</option><option value="1">Rise</option><option value="0">Still</option><option value="-1">Fall</option></select></label>
-    <label>Pick edge <output for="edge"></output><input id="edge" type="range" value="65"></label>
+    <label>Bend effect <output for="depth"></output><input id="depth" type="range" value="80"></label>
     <label>Puff <output for="puff"></output><input id="puff" type="range" value="65"></label>
     <label>Spread time <output for="duration"></output><input id="duration" type="range" value="60"></label>
     <label>Bend <output for="bend"></output><input id="bend" type="range" value="35"></label>
@@ -117,7 +117,7 @@
     </div>
     <label class="live">Input gain <input id="gain" type="range" min="-12" max="36" value="12"><output for="gain">+12 dB</output></label>
     <p>Pick one note, mute it, then pick more softly. Raise input gain if the softer pick doesn’t make a drop. Tuned and Ripple follow the pitch at the attack. If a chord has no clear pitch they fall back to a free drop. Live audio stays on this computer and isn’t saved.</p>
-    <p>In Cavity, Your bend follows your pitch. Pick edge brightens the start of the note. Rise, Still and Fall use a puff from the pick, with a moving or fixed resonance. Cavity delays the sound by 24 ms to estimate pitch.</p>
+    <p>In Cavity, Your bend opens the tone as the pitch moves. Set Bend effect to zero to hear the same bend without that change. Spread time sets how slowly the sound settles. Rise, Still and Fall respond to the pick. Cavity delays the sound by 24 ms to estimate pitch.</p>
     <p>Play one note at a time with Cavity, Crystal or Spread. Spread time sets how slowly the tone widens. In Crystal, turn Bend down to steady the pitch or up to follow your fingers more closely. Crystal waits 18 ms to estimate pitch. In Spread, Scoop adds a quick pitch rise.</p>
   </details>
   <footer>
@@ -132,7 +132,7 @@
 <script>
 'use strict'
 const $ = id => document.getElementById(id)
-const controls = ['size','strings','space','duration','bend','scoop','puff','edge']
+const controls = ['size','strings','space','duration','bend','scoop','puff','depth']
 const clips = JSON.parse($('data').textContent)
 const hints = {
   Cavity: 'The pick makes a short puff. The string keeps the cavity ringing.',
@@ -151,7 +151,7 @@ const ripples = []
 function knobs() {
   const value = +$('size').value, lock = voices[active].lock
   const spread = .15*2**(+$('duration').value/20)
-  const shape = active==='Cavity' && $('sweep').value==='hand' ? {spread, edge:+$('edge').value} :
+  const shape = active==='Cavity' && $('sweep').value==='hand' ? {spread, depth:+$('depth').value} :
     active==='Cavity' ? {spread, sweep:+$('sweep').value, puff:+$('puff').value} :
     active==='Crystal' ? {spread, bend:+$('bend').value, octave:+$('octave').value} :
     active==='Spread' ? {spread, scoop:+$('scoop').value} :
@@ -165,7 +165,7 @@ function update() {
   $('duration').parentElement.hidden = !flow
   const hand = active==='Cavity' && $('sweep').value==='hand'
   $('sweep').parentElement.hidden = active!=='Cavity'
-  $('edge').parentElement.hidden = !hand
+  $('depth').parentElement.hidden = !hand
   $('puff').parentElement.hidden = active!=='Cavity' || hand
   $('scoop').parentElement.hidden = active!=='Spread'
   for (const id of ['bend','octave']) $(id).parentElement.hidden = active!=='Crystal'
@@ -181,7 +181,7 @@ function update() {
   $('gain').nextElementSibling.value = (gain>0?'+':'') + gain+' dB'
   const name = bypass ? 'Dry' : active
   for (const b of $('voices').children) b.setAttribute('aria-pressed',b.textContent===name)
-  $('about').textContent = hand && !bypass ? 'Try a straight note, then a quick bend on the next pick.' : hints[name]
+  $('about').textContent = hand && !bypass ? 'Hold a note, then bend it slowly without picking again.' : hints[name]
   $('play').disabled = pending || !(samples || stream)
   $('play').textContent = stream ? '■ Stop' : source ? 'Ⅱ Pause' : '▶ Play'
   $('save').disabled = !samples || stream || bypass || pending

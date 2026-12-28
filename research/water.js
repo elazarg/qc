@@ -2,7 +2,7 @@
 // all run this same sample stream. No note grid, sequencer or samples.
 const RATE = 48000
 const voices = {
-  Cavity: {spread: 1.2, edge: 65},
+  Cavity: {spread: 1.2, depth: 80},
   Crystal: {spread: 1.2, bend: 35, octave: -1},
   Spread: {spread: 1.2, scoop: 85},
   Drop: {size: 50, lock: 0},
@@ -116,34 +116,76 @@ class Crystal {
   }
 }
 
-// A mouth clap suggests a puff of air entering a changing cavity. The
-// initial pressure and the vibrating string both drive the same filter.
+// The string supplies the pitch. Movement relative to its recent pitch
+// controls the tone, with a slower response for the stereo image.
+class BendVoice {
+  constructor() {
+    this.body = new Band()
+    this.upper = new Band()
+    this.lines = [189,283,419,521].map(n => ({samples:new Float32Array(n), pos:0}))
+    this.base = this.previous = this.depth = 0
+    this.motion = this.spread = this.amp = this.dc = this.side = 0
+  }
+  track(string, age) {
+    const hz = string.target
+    // Ignore the settling pitch at a pick and discontinuities between notes.
+    // The pitch estimate arrives about every 6 ms, ahead of the delayed audio.
+    const settling = age<.036 || string.age<.024
+    if (settling || !this.previous || Math.abs(hz/this.previous-1)>.020)
+      this.base = hz
+    this.previous = hz
+    this.base += .00017*(hz-this.base)
+    const amount = clamp((Math.abs(hz/this.base-1)-.009)*51,0,1)
+    const pressure = amount*amount*(3-2*amount)
+    const rate = pressure>this.motion ? .0008 : .00023
+    this.motion += (pressure-this.motion)*(settling ? .003 : rate)
+    const speed = this.motion>this.spread ? 7 : 2.3
+    this.spread += (this.motion-this.spread)*(settling ? .003 : speed/(string.length*RATE))
+  }
+  tick(x, string, age, wait, depth) {
+    this.track(string,age)
+    this.depth += .004*(depth/100-this.depth)
+    const move = this.depth*this.motion, spread = this.depth*this.spread
+    const width = .90-.42*move
+    const body = this.body.tick(x,string.pitch,width)
+    const rich = Math.tanh(4.2*x+.56)-Math.tanh(.56)
+    const part = this.upper.tick(rich,string.pitch*(2.02+.97*spread),.22+.22*spread)
+
+    // During the bend, disperse the string through short allpasses. Use
+    // alternating signs for the sides and quench them with the string.
+    let sample = this.motion*(.23*body+.95*part)
+    let ripple = 0, side = 0
+    for (const line of this.lines) {
+      const delayed = line.samples[line.pos]+.45*sample
+      line.samples[line.pos] = sample-.45*delayed
+      line.pos = (line.pos+1)%line.samples.length
+      sample = delayed
+      ripple += sample
+      side = sample-side
+    }
+    this.amp += .006*(Math.abs(x)-this.amp)
+    const wet = this.depth*Math.min(1,60*this.amp)
+    // Fade the previous note over the last few ms of lookahead. Let the
+    // next one come in gently, with no impulse or octave accent at the pick.
+    const swell = 1.95*(1-Math.exp(-age/.030))*(wait ? Math.min(1,wait/220) : 1)
+    const mid = (.16+.068*move+.09*spread)*body + (.10-.07*move)*(x-body) +
+                .10*wet*ripple + .12*move*part
+    this.side = swell*(.082*spread*width*this.body.low+.085*wet*side)
+    this.dc += .004*(mid-this.dc)
+    return swell*(mid-this.dc)
+  }
+}
+
+// The other motion choices use a puff of air entering a changing cavity.
 class Cavity {
   constructor() {
     this.band = new Band()
-    this.stringBand = new Band()
+    this.fingers = new BendVoice()
     this.delay = new Float64Array(Math.round(.024*RATE))
     this.head = this.wait = this.last = this.side = this.midDC = this.sideDC = 0
     this.age = 1
     this.center = 900
-    this.sweep = this.follow = this.edge = null
-    this.stringDC = this.stringSide = 0
-  }
-  // The resonator follows the played pitch. The clocks below shape level,
-  // partial strength and width only. Both phases come from the actual string.
-  fingers(x, pitch, open) {
-    const contact = Math.exp(-this.age/.047)
-    const width = .22+.32*open+.22*contact
-    const drive = Math.tanh(2.6*x+.52)-Math.tanh(.52)
-    const y = this.stringBand.tick(x+.13*drive,pitch,width)
-    const low = width*this.stringBand.low
-    const octave = (low*low-y*y)/(.36+Math.hypot(low,y))
-    const edge = this.edge*.005*Math.exp(-this.age/.018)
-    const mid = (.095+.05*open+.34*contact)*y + edge*octave +
-                .04*contact*(drive-y) + .055*open*(x-y)
-    this.stringSide = .055*open*low
-    this.stringDC += .004*(mid-this.stringDC)
-    return mid-this.stringDC
+    this.sweep = this.follow = null
   }
   tick(input, picked, string, knobs) {
     // Keep the previous note moving while we collect one analysis window.
@@ -161,12 +203,10 @@ class Cavity {
     this.last = x
 
     const open = 1-Math.exp(-1.8*this.age/string.length)
-    const player = Number(knobs.edge!==undefined)
+    const player = Number(knobs.depth!==undefined)
     this.follow ??= player
     this.follow += clamp(player-this.follow,-.004,.004)
-    this.edge ??= knobs.edge ?? voices.Cavity.edge
-    this.edge += .004*((knobs.edge ?? this.edge)-this.edge)
-    const fingers = this.fingers(x,string.pitch,open)
+    const fingers = this.fingers.tick(x,string,this.age,this.wait,knobs.depth ?? voices.Cavity.depth)
 
     // The short movement at contact and slow reopening have separate clocks.
     // Still holds the center steady while retaining the change in damping.
@@ -185,7 +225,7 @@ class Cavity {
     const mid = y+.98*low
     this.midDC += .004*(mid-this.midDC)
     this.sideDC += .004*(low-this.sideDC)
-    this.side = this.follow*this.stringSide + (1-this.follow)*.075*open*(low-this.sideDC)
+    this.side = this.follow*this.fingers.side + (1-this.follow)*.075*open*(low-this.sideDC)
     return this.follow*fingers + (1-this.follow)*.32*(mid-this.midDC)
   }
 }
@@ -254,7 +294,7 @@ class StringVoices {
     const gain = .93/Math.sqrt(.022 + this.press)
     const x = input*gain
     const glass = Number(knobs.bend!==undefined)
-    const mouth = Number(knobs.sweep!==undefined || knobs.edge!==undefined)
+    const mouth = Number(knobs.sweep!==undefined || knobs.depth!==undefined)
     this.crystalMix ??= glass
     this.cavityMix ??= mouth
     this.crystalMix += clamp(glass-this.crystalMix,-.004,.004)

@@ -218,11 +218,16 @@ water. See [Phillips et al.](https://doi.org/10.1038/s41598-018-27913-0) and the
 The guitar mapping is an artistic choice. The player offers four different ways of making
 the sound respond to the hands.
 
-**Moving cavity.** Cavity starts with **Motion** set to **Your bend**. The string drives a
-resonance that follows the estimated fundamental. The player supplies the pitch movement.
-**Pick edge** sets the strength of a short octave component derived from the string. The
-note gradually widens as its upper partials come through. **Spread time** sets the pace.
-The processor delays the signal by 24 ms for pitch analysis. Reverb starts at zero.
+**Moving cavity.** Cavity starts with **Motion** set to **Your bend**. A straight note
+comes in softly and stays centered. A bend changes the emphasis on the upper harmonics,
+swells the note and spreads part of the vibration across the stereo image. **Bend effect**
+scales that response. At zero the played bend remains audible. **Spread time** sets how
+slowly the stereo image opens and then settles. The processor delays the signal by 24 ms
+for pitch analysis. Reverb starts at zero.
+
+The processor compares the pitch with a moving average of the recent pitch. It resets this
+reference during a pick and on abrupt jumps. A slow enough drift may go undetected. A slide
+or wide vibrato can sound like a bend to the tracker. Test one string at a time.
 
 The three other choices for Motion use a pressure pulse from the pick. **Puff** sets its
 strength. The first 24 ms of the pick set a center near twice the estimated pitch, limited to

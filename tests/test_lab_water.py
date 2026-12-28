@@ -136,22 +136,36 @@ class WaterTest(unittest.TestCase):
             peak = np.argmax(abs(np.fft.rfft(segment*np.hanning(len(segment)), 48000)))
             self.assertAlmostEqual(peak, expected, delta=4)
 
-    def test_your_bend_keeps_a_straight_pick_on_pitch_even_with_a_bright_edge(self):
-        soft, bright = [process(pluck(), spread=1.2, edge=e)[4800+1152:] for e in (0,100)]
-        for y in (soft, bright):
-            for start in (0, 960, 4800):
-                segment = y[start:start+900]
-                spectrum = abs(np.fft.rfft(segment*np.hanning(900), 48000))
-                self.assertAlmostEqual(np.argmax(spectrum), 330, delta=3)
-        self.assertGreater(np.linalg.norm(bright[:900]-soft[:900]), 1)
-        np.testing.assert_allclose(bright[-4800:], soft[-4800:], atol=1e-6)
+    def test_the_bend_effect_leaves_straight_picks_alone_even_when_the_note_changes(self):
+        x = np.concatenate([pluck(), np.zeros(4800), .1*np.sin(2*np.pi*392*np.arange(24000)/48000)])
+        off, on = [process(x, spread=1.2, depth=d) for d in (0,100)]
+        np.testing.assert_array_equal(on, off)
+        for start, expected in [(4800,330), (33600,392)]:
+            segment = on[start+1152:start+1152+3840]
+            self.assertGreater(np.std(segment), .02)
+            spectrum = abs(np.fft.rfft(segment*np.hanning(len(segment)), 48000))
+            self.assertAlmostEqual(np.argmax(spectrum), expected, delta=2)
+
+    def test_the_change_moves_with_the_bend_and_continues_through_the_rise(self):
+        t = np.arange(96000)/48000
+        for start in (.32, .85):
+            hz = 330 + 42*np.clip((t-start)/.35, 0, 1)
+            x = .1*np.sin(2*np.pi*np.cumsum(hz)/48000)
+            x[t<.1] = 0
+            off, on = [process(x, spread=1.2, depth=d) for d in (0,80)]
+            change = on-off
+            self.assertFalse(change[t<start].any())
+            for offset in (.12,.22,.32):
+                during = change[(t>=start+offset) & (t<start+offset+.06)]
+                self.assertGreater(np.std(during), .02)
+            self.assertLess(np.std(change[-4800:]), .02)
 
     def test_the_filtered_string_follows_a_bend_and_stops_when_the_string_stops(self):
         t = np.arange(48000)/48000
         freq = 330 + 42*np.clip((t-.35)/.20, 0, 1)
         x = .1*np.sin(2*np.pi*np.cumsum(freq)/48000)
         x[t<.1] = x[t>.8] = 0
-        for knobs in [dict(scoop=85), dict(sweep=1, puff=65), dict(edge=65)]:
+        for knobs in [dict(scoop=85), dict(sweep=1, puff=65), dict(depth=80)]:
             y = process(x, spread=1.2, **knobs)
             for start, expected in [(.25,330),(.65,372)]:
                 segment = y[round(start*48000):round(start*48000)+3840]
@@ -201,9 +215,11 @@ class WaterTest(unittest.TestCase):
         self.assertEqual(frequency(plain[-4800:]), frequency(bent[-4800:]))
 
     def test_sustained_voices_widen_even_without_reverb_and_match_their_streams(self):
-        x = np.pad(.1*np.sin(np.arange(72000)*2*np.pi*330/48000), (4800,0))
+        t = np.arange(72000)/48000
+        hz = 330 + 42*np.clip((t-.8)/.35, 0, 1)
+        x = np.pad(.1*np.sin(2*np.pi*np.cumsum(hz)/48000), (4800,0))
         for name, knobs in [('Spread', dict(scoop=85)), ('Crystal', dict(bend=35, octave=-1)),
-                            ('Cavity', dict(edge=65))]:
+                            ('Cavity', dict(depth=80))]:
             raw = run_js("""
 const a = new Float32Array(x.length), b = a.slice()
 new Water().process(x, a, b, voices.""" + name + """)
@@ -211,6 +227,9 @@ process.stdout.write(Buffer.concat([Buffer.from(a.buffer), Buffer.from(b.buffer)
 """, x)
             a,b = np.frombuffer(raw,dtype='<f4').reshape(2,-1)
             side = (a-b)/2
+            if name == 'Cavity':
+                self.assertFalse(side[:42000].any())
+                self.assertGreater(np.std(side[-4800:]), .001)
             self.assertGreater(np.std(side[-4800:]), 3*np.std(side[4800:9600]))
             np.testing.assert_array_equal(a,process(x, spread=1.2, **knobs))
 

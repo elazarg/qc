@@ -139,15 +139,28 @@ still need separate tests.
 
 ## Trying the sustained version
 
+In **Cavity → Your bend**, hold a steady note for half a second before bending. Compare
+the same performance with **Bend effect** at zero and at 80%. Keep the gain the same.
+The attack and steady portion should match. The extra sound should grow during the pitch
+movement, then recede as the pitch settles. Repeat with the bend later in the note. If the
+change still comes at the same time after the pick, the effect is tracking the wrong event.
+
+Here the player supplies the entire pitch curve. The processor follows how far the string
+has moved from its recent pitch in either direction. As the string moves, energy from its
+upper partials passes through a series of short allpass filters. Different frequencies take
+different times to pass through. Their contributions spread across the two channels, and
+the string level controls how quickly a mute cuts them off. The change can also be heard
+in mono. A difference in the waveform verifies when the response happens. Whether it feels
+like water remains a listening question.
+
 The **Cavity** voice takes its cue from mouth clapping. In the
 [performance instructions for Maya Verlaak's *Scacciare Pensieri*](https://maya.ricercata.org/verlag%20scorepictures/ScacciarePensieri%28p1-4%29.pdf#page=4),
 the hands direct a puff of air toward the mouth and the player shapes the mouth to choose
-a pitch. The guitar experiment borrows this division of work. Pick texture sets the pressure
+a pitch. The three pick-driven options borrow this division of work. Pick texture sets the pressure
 pulse, the note tunes a single resonance, and the string continues to feed it. The sweep
 directions and timings are hypotheses about the gesture, without measurements of a mouth.
 
-Start with **Your bend** for the comparison above. The string supplies both the pick and
-the ringing tone. Then compare Rise, Still and Fall on the same two picks. First focus on the instant of contact.
+Compare Rise, Still and Fall on the same two picks. First focus on the instant of contact.
 Then listen to the bend after the attack. Which version sounds like a single object changing
 shape? Set Puff to zero to check how much of the effect survives without the pressure pulse.
 Leave reverb off throughout. A mute before 24 ms can still be heard later because the filter
