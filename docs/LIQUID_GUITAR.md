@@ -28,6 +28,31 @@ The beginning of Pink Floyd’s *Echoes* is a useful example. Keep three observa
 For design, describe the imagined event independently of the reference. A close copy of the
 recording could still miss it.
 
+## Is the water in the note or in what came before it?
+
+In [chapter 9 of *Pink Floyd and Philosophy*](https://elearning.shisu.edu.cn/pluginfile.php/71578/mod_folder/content/0/%5BGeorge%20A.%20Reisch%5DPink%20Floyd%20and%20Philosophy%20%28Popular%20Culture%20and%20Philosophy%29%20%28pdf%29%7BZzzzz%7D.pdf?forcedownload=1#page=70),
+Ed Macan compares the opening piano to a drop hitting a pool in a cave. He places the
+slow lead guitar a little over a minute in and describes the guitar fills around the
+vocals as liquid. These are listening impressions. For the piano signal path, use
+[the band's account of *Nothing Part 14*](https://archive.pinkfloyd.com/news/past_topics),
+an earlier recording whose ping they kept for *Echoes*.
+
+*Stay* offers another way to separate the cues. A [review of *Obscured by Clouds*](https://en.rockline.si/pink-floyd-obscured-by-clouds/)
+describes Wright's piano alongside Gilmour's wah guitar. A [wah pedal](https://www.gitec-forum-eng.de/wp-content/uploads/2019/02/poteg-10-08-04-wah.pdf)
+moves the frequency band it emphasizes. The string can hold its pitch as the vowel
+changes. This suggests two comparisons, neither of which requires guessing the pedals
+used on *Echoes*.
+
+1. **Context.** Play a single bend twice. Precede the second copy with a short, higher
+   pick that ends before the bend starts. Use identical samples for the target note.
+   Reverse the order on another pass. A difference here would support a role for
+   [auditory context](https://pubmed.ncbi.nlm.nih.gov/21281092/) even without overlap.
+2. **Movement.** Cross the played pitch and a held pitch with two treatments of the same
+   string. Keep its natural tone in one and briefly emphasize its second harmonic during
+   the bend in the other. Use the same emphasis curve for both pitches and match level
+   through the note. If the held note suggests movement, some of the gesture can live
+   in tone alone. If both changes together work best, vary their relative timing next.
+
 ## How much pitch does a drop have?
 
 There is a difference between the instantaneous frequency of a resonance, the note a listener
