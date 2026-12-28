@@ -2,7 +2,7 @@
 // all run this same sample stream. No note grid, sequencer or samples.
 const RATE = 48000
 const voices = {
-  Cavity: {spread: 1.2, depth: 80},
+  Cavity: {spread: 1.2, depth: 80, contact: 50},
   Crystal: {spread: 1.2, bend: 35, octave: -1},
   Spread: {spread: 1.2, scoop: 85},
   Drop: {size: 50, lock: 0},
@@ -123,7 +123,7 @@ class BendVoice {
     this.body = new Band()
     this.upper = new Band()
     this.lines = [189,283,419,521].map(n => ({samples:new Float32Array(n), pos:0}))
-    this.base = this.previous = this.depth = 0
+    this.base = this.previous = this.depth = this.contact = 0
     this.motion = this.spread = this.amp = this.dc = this.side = 0
   }
   track(string, age) {
@@ -142,9 +142,10 @@ class BendVoice {
     const speed = this.motion>this.spread ? 7 : 2.3
     this.spread += (this.motion-this.spread)*(settling ? .003 : speed/(string.length*RATE))
   }
-  tick(x, string, age, wait, depth) {
+  tick(x, string, age, wait, knobs) {
     this.track(string,age)
-    this.depth += .004*(depth/100-this.depth)
+    this.depth += .004*((knobs.depth ?? voices.Cavity.depth)/100-this.depth)
+    this.contact += .004*((knobs.contact ?? voices.Cavity.contact)/100-this.contact)
     const move = this.depth*this.motion, spread = this.depth*this.spread
     const width = .90-.42*move
     const body = this.body.tick(x,string.pitch,width)
@@ -165,14 +166,18 @@ class BendVoice {
     }
     this.amp += .006*(Math.abs(x)-this.amp)
     const wet = this.depth*Math.min(1,60*this.amp)
-    // Fade the previous note over the last few ms of lookahead. Let the
-    // next one come in gently, with no impulse or octave accent at the pick.
-    const swell = 1.95*(1-Math.exp(-age/.030))*(wait ? Math.min(1,wait/220) : 1)
+    // Fade the previous note over the last few ms of lookahead.
+    const fade = wait ? Math.min(1,wait/220) : 1
+    const swell = 1.95*(1-Math.exp(-age/.030))*fade
     const mid = (.16+.068*move+.09*spread)*body + (.10-.07*move)*(x-body) +
                 .10*wet*ripple + .12*move*part
     this.side = swell*(.082*spread*width*this.body.low+.085*wet*side)
     this.dc += .004*(mid-this.dc)
-    return swell*(mid-this.dc)
+    // Open the string's own attack. The detail outside the body band
+    // recedes faster than the body. Keep both out of the bend filter states.
+    const u = Math.max(0,1-age/.072)
+    const pick = this.contact*(1-Math.exp(-age/.003))*u*u*fade
+    return swell*(mid-this.dc) + 1.95*pick*(.084*x + .14*u*u*(x-body))
   }
 }
 
@@ -206,7 +211,7 @@ class Cavity {
     const player = Number(knobs.depth!==undefined)
     this.follow ??= player
     this.follow += clamp(player-this.follow,-.004,.004)
-    const fingers = this.fingers.tick(x,string,this.age,this.wait,knobs.depth ?? voices.Cavity.depth)
+    const fingers = this.fingers.tick(x,string,this.age,this.wait,knobs)
 
     // The short movement at contact and slow reopening have separate clocks.
     // Still holds the center steady while retaining the change in damping.

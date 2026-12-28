@@ -54,6 +54,9 @@
     #voices{display:grid;grid-template-columns:repeat(4,1fr)}
     #voices button{padding:8px 3px}
   }
+  @media(min-width:641px) and (max-width:801px){
+    .controls:has(label:not([hidden]) #contact){grid-template-columns:repeat(3,1fr)}
+  }
   @media(max-width:640px){
     .player{padding:16px}.tabs,.row{gap:5px}
     button,.file,select{padding:8px 10px}
@@ -95,6 +98,7 @@
   </section>
   <div class="controls">
     <label>Motion <select id="sweep"><option value="hand">Your bend</option><option value="1">Rise</option><option value="0">Still</option><option value="-1">Fall</option></select></label>
+    <label>Contact <output for="contact"></output><input id="contact" type="range" value="50"></label>
     <label>Bend effect <output for="depth"></output><input id="depth" type="range" value="80"></label>
     <label>Puff <output for="puff"></output><input id="puff" type="range" value="65"></label>
     <label>Spread time <output for="duration"></output><input id="duration" type="range" value="60"></label>
@@ -117,7 +121,7 @@
     </div>
     <label class="live">Input gain <input id="gain" type="range" min="-12" max="36" value="12"><output for="gain">+12 dB</output></label>
     <p>Pick one note, mute it, then pick more softly. Raise input gain if the softer pick doesn’t make a drop. Tuned and Ripple follow the pitch at the attack. If a chord has no clear pitch they fall back to a free drop. Live audio stays on this computer and isn’t saved.</p>
-    <p>In Cavity, Your bend opens the tone as the pitch moves. Set Bend effect to zero to hear the same bend without that change. Spread time sets how slowly the sound settles. Rise, Still and Fall respond to the pick. Cavity delays the sound by 24 ms to estimate pitch.</p>
+    <p>In Cavity, Your bend opens the tone as the pitch moves. Contact brings out the pick. At zero the note swells in softly. Set Bend effect to zero to keep the tone steady through the bend. Spread time sets how slowly the sound settles. Rise, Still and Fall respond to the pick. Cavity delays the sound by 24 ms to estimate pitch.</p>
     <p>Play one note at a time with Cavity, Crystal or Spread. Spread time sets how slowly the tone widens. In Crystal, turn Bend down to steady the pitch or up to follow your fingers more closely. Crystal waits 18 ms to estimate pitch. In Spread, Scoop adds a quick pitch rise.</p>
   </details>
   <footer>
@@ -132,7 +136,7 @@
 <script>
 'use strict'
 const $ = id => document.getElementById(id)
-const controls = ['size','strings','space','duration','bend','scoop','puff','depth']
+const controls = ['size','strings','space','duration','bend','scoop','puff','contact','depth']
 const clips = JSON.parse($('data').textContent)
 const hints = {
   Cavity: 'The pick makes a short puff. The string keeps the cavity ringing.',
@@ -151,7 +155,8 @@ const ripples = []
 function knobs() {
   const value = +$('size').value, lock = voices[active].lock
   const spread = .15*2**(+$('duration').value/20)
-  const shape = active==='Cavity' && $('sweep').value==='hand' ? {spread, depth:+$('depth').value} :
+  const shape = active==='Cavity' && $('sweep').value==='hand' ?
+    {spread, contact:+$('contact').value, depth:+$('depth').value} :
     active==='Cavity' ? {spread, sweep:+$('sweep').value, puff:+$('puff').value} :
     active==='Crystal' ? {spread, bend:+$('bend').value, octave:+$('octave').value} :
     active==='Spread' ? {spread, scoop:+$('scoop').value} :
@@ -165,7 +170,7 @@ function update() {
   $('duration').parentElement.hidden = !flow
   const hand = active==='Cavity' && $('sweep').value==='hand'
   $('sweep').parentElement.hidden = active!=='Cavity'
-  $('depth').parentElement.hidden = !hand
+  for (const id of ['contact','depth']) $(id).parentElement.hidden = !hand
   $('puff').parentElement.hidden = active!=='Cavity' || hand
   $('scoop').parentElement.hidden = active!=='Spread'
   for (const id of ['bend','octave']) $(id).parentElement.hidden = active!=='Crystal'

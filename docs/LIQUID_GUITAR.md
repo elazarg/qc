@@ -139,8 +139,17 @@ still need separate tests.
 
 ## Trying the sustained version
 
-In **Cavity → Your bend**, hold a steady note for half a second before bending. Compare
-the same performance with **Bend effect** at zero and at 80%. Keep the gain the same.
+In **Cavity → Your bend**, hold a steady note for half a second before bending. Leave
+reverb off. Play the same recording with **Contact** at zero, 50% and 100%. The first
+version swells in. The others let more of the string through at the pick. Detail outside
+the main pitch band fades faster than the rest of the attack. There is no added pitch
+sweep. After 72 ms the three outputs should match until another pick is detected.
+
+Contact changes both level and tone. To test whether the attack suggests a particular
+material, hold its level envelope steady and vary the balance between the main pitch band
+and the rest of the string. Does the same bend feel different after a brighter attack?
+
+Now hold Contact steady and compare **Bend effect** at zero and at 80%. Keep the gain the same.
 The attack and steady portion should match. The extra sound should grow during the pitch
 movement, then recede as the pitch settles. Repeat with the bend later in the note. If the
 change still comes at the same time after the pick, the effect is tracking the wrong event.

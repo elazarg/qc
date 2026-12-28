@@ -146,6 +146,27 @@ class WaterTest(unittest.TestCase):
             spectrum = abs(np.fft.rfft(segment*np.hanning(len(segment)), 48000))
             self.assertAlmostEqual(np.argmax(spectrum), expected, delta=2)
 
+    def test_contact_opens_each_pick_then_leaves_the_sustain_and_bend_identical(self):
+        t = np.arange(48000)/48000
+        hz = 330 + 42*np.clip((t-.35)/.35, 0, 1)
+        note = .1*np.sin(2*np.pi*np.cumsum(hz)/48000)
+        note[t<.1] = note[t>.8] = 0
+        x = np.tile(note, 2)
+        soft, clear, firm = [process(x, spread=1.2, depth=80, contact=c).reshape(2, -1)
+                             for c in (0, 50, 100)]
+        for low, mid, high in zip(soft, clear, firm):
+            # Allow for pick detection after the 24 ms analysis delay.
+            first = np.flatnonzero(high != low)[0]
+            self.assertGreaterEqual(first, round(.124*48000))
+            self.assertLess(first, round(.126*48000))
+            attack = slice(first, first + round(.020*48000))
+            self.assertGreater(np.std(mid[attack]), 1.3*np.std(low[attack]))
+            self.assertGreater(np.std(high[attack]), np.std(mid[attack]))
+            tail = first + round(.072*48000)
+            for y in (mid, high):
+                np.testing.assert_array_equal(y[:first], low[:first])
+                np.testing.assert_array_equal(y[tail:], low[tail:])
+
     def test_the_change_moves_with_the_bend_and_continues_through_the_rise(self):
         t = np.arange(96000)/48000
         for start in (.32, .85):

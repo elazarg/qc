@@ -218,8 +218,9 @@ water. See [Phillips et al.](https://doi.org/10.1038/s41598-018-27913-0) and the
 The guitar mapping is an artistic choice. The player offers four different ways of making
 the sound respond to the hands.
 
-**Moving cavity.** Cavity starts with **Motion** set to **Your bend**. A straight note
-comes in softly and stays centered. A bend changes the emphasis on the upper harmonics,
+**Moving cavity.** Cavity starts with **Motion** set to **Your bend**. **Contact** brings
+out the first 72 ms of the string after each detected pick. At zero the note swells in
+softly. A straight note stays centered. A bend changes the emphasis on the upper harmonics,
 swells the note and spreads part of the vibration across the stereo image. **Bend effect**
 scales that response. At zero the played bend remains audible. **Spread time** sets how
 slowly the stereo image opens and then settles. The processor delays the signal by 24 ms
