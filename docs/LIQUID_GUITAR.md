@@ -139,6 +139,19 @@ Pitch tracking has costs on chords, so start with the filter and check the failu
 
 ## Separating the bend from the tone
 
+**Test the direction of the change.** A rising note can get purer as it climbs. Measure
+energy above the main pitch band relative to energy in it at the attack, halfway up the
+bend in cents, and after the pitch settles. Use bands wide enough that the fundamental
+stays inside the lower band throughout. Compare with a straight note at the same elapsed
+times. The upper harmonics of a pluck can fade even when the pitch stays still.
+
+Run the same measurement on dry input and processed output. An effect that brightens
+the bend can reverse a useful change already in the playing. To check which part matters,
+swap attacks between two notes in the same register. Match level and phase at the join,
+finish the crossfade before the bend, and verify that the remaining samples are identical.
+Ask separately whether the attack changes the kind of drop and whether the note still
+suggests a drop at all.
+
 Would the same sound suggest a drop if the finger stayed still? Turning off a programmed
 sweep leaves the original bend in the recording. To separate the two, start with one picked
 note and make three versions. Hold the initial pitch, keep the played bend, then bring the
