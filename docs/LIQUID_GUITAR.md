@@ -137,6 +137,25 @@ When there are too few strong harmonics it may merely make the note quieter. A c
 approach is to redistribute energy between neighboring partials that follow the string.
 Pitch tracking has costs on chords, so start with the filter and check the failures explicitly.
 
+## Comparing similar impressions
+
+Two notes can both suggest a drop faintly, yet one can be much more convincing. Play
+three at a time and mark the strongest and weakest impressions. If two tie, mark only
+the one that stands apart. Allow a three-way tie. A relative win tells us nothing about
+whether the player would call that note a drop in isolation.
+
+For nine examples, shuffle them into a three-by-three square. Compare each row, each
+column, and each diagonal in both directions, wrapping at the edges. This gives twelve
+triples. Every example occurs four times and meets each other example once. Keep the
+three parallel lines together so even the first three rounds cover all nine examples.
+Vary the playback positions and hide the source names during the comparisons.
+
+If the tune gives the notes away, remove the preceding notes and align the starting
+pitches. Shift the pitch by a constant interval so the bend keeps its timing and extent
+in cents. Match loudness and flag recognizable gestures. These edits can also change
+the tone. Test the background separately with two versions of the same untransposed
+lead, holding its level and stereo position steady while varying the accompaniment.
+
 ## Separating the bend from the tone
 
 **Test the direction of the change.** A rising note can get purer as it climbs. Measure
