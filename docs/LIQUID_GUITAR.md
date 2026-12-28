@@ -112,6 +112,31 @@ When there are too few strong harmonics it may merely make the note quieter. A c
 approach is to redistribute energy between neighboring partials that follow the string.
 Pitch tracking has costs on chords, so start with the filter and check the failures explicitly.
 
+## Separating the bend from the tone
+
+Would the same sound suggest a drop if the finger stayed still? Turning off a programmed
+sweep leaves the original bend in the recording. To separate the two, start with one picked
+note and make three versions. Hold the initial pitch, keep the played bend, then bring the
+same rise closer to the pick. Keep the peak pitch of both bends and the timing of the release.
+
+Use [bend.py](../research/bend.py) on a single isolated 48 kHz note with a clear fundamental.
+Give `contour` a rough frequency and the start and end times of its reliably pitched portion
+in seconds. It estimates frequency from the phase of the filtered fundamental. Call
+`retune(note, hz, hz[0])` for the held version. A new frequency curve instead of `hz[0]`
+lets the rise move relative to the pick. The method changes the common phase advance of
+the harmonics, keeping their measured amplitude curves and the residual in place.
+
+Run the comparison twice. First edit the **output** of one effect pass. The effect has
+already reacted to the hands, so only the estimated pitch movement changes. Then edit
+the **input** and play all three through the same effect. If the second comparison sounds
+different, the changing pitch also affects how the processor responds. Check the same
+three inputs dry to see what the tone contributes.
+
+This is an approximation. Finger pressure and string tension can change the tone as well
+as pitch. Those changes remain in the held version. Chords, slides between strings and weak
+fundamentals can defeat the separation. If the faster rise works better, speed and timing
+still need separate tests.
+
 ## Trying the sustained version
 
 The **Cavity** voice takes its cue from mouth clapping. In the
@@ -121,7 +146,8 @@ a pitch. The guitar experiment borrows this division of work. Pick texture sets 
 pulse, the note tunes a single resonance, and the string continues to feed it. The sweep
 directions and timings are hypotheses about the gesture, without measurements of a mouth.
 
-Compare Rise, Still and Fall on the same two picks. First focus on the instant of contact.
+Start with **Your bend** for the comparison above. The string supplies both the pick and
+the ringing tone. Then compare Rise, Still and Fall on the same two picks. First focus on the instant of contact.
 Then listen to the bend after the attack. Which version sounds like a single object changing
 shape? Set Puff to zero to check how much of the effect survives without the pressure pulse.
 Leave reverb off throughout. A mute before 24 ms can still be heard later because the filter

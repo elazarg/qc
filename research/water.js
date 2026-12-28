@@ -2,7 +2,7 @@
 // all run this same sample stream. No note grid, sequencer or samples.
 const RATE = 48000
 const voices = {
-  Cavity: {spread: 1.2, sweep: 1, puff: 65},
+  Cavity: {spread: 1.2, edge: 65},
   Crystal: {spread: 1.2, bend: 35, octave: -1},
   Spread: {spread: 1.2, scoop: 85},
   Drop: {size: 50, lock: 0},
@@ -121,11 +121,29 @@ class Crystal {
 class Cavity {
   constructor() {
     this.band = new Band()
+    this.stringBand = new Band()
     this.delay = new Float64Array(Math.round(.024*RATE))
     this.head = this.wait = this.last = this.side = this.midDC = this.sideDC = 0
     this.age = 1
     this.center = 900
-    this.sweep = null
+    this.sweep = this.follow = this.edge = null
+    this.stringDC = this.stringSide = 0
+  }
+  // The resonator follows the played pitch. The clocks below shape level,
+  // partial strength and width only. Both phases come from the actual string.
+  fingers(x, pitch, open) {
+    const contact = Math.exp(-this.age/.047)
+    const width = .22+.32*open+.22*contact
+    const drive = Math.tanh(2.6*x+.52)-Math.tanh(.52)
+    const y = this.stringBand.tick(x+.13*drive,pitch,width)
+    const low = width*this.stringBand.low
+    const octave = (low*low-y*y)/(.36+Math.hypot(low,y))
+    const edge = this.edge*.005*Math.exp(-this.age/.018)
+    const mid = (.095+.05*open+.34*contact)*y + edge*octave +
+                .04*contact*(drive-y) + .055*open*(x-y)
+    this.stringSide = .055*open*low
+    this.stringDC += .004*(mid-this.stringDC)
+    return mid-this.stringDC
   }
   tick(input, picked, string, knobs) {
     // Keep the previous note moving while we collect one analysis window.
@@ -142,15 +160,22 @@ class Cavity {
     const edge = Math.abs(x-this.last)
     this.last = x
 
+    const open = 1-Math.exp(-1.8*this.age/string.length)
+    const player = Number(knobs.edge!==undefined)
+    this.follow ??= player
+    this.follow += clamp(player-this.follow,-.004,.004)
+    this.edge ??= knobs.edge ?? voices.Cavity.edge
+    this.edge += .004*((knobs.edge ?? this.edge)-this.edge)
+    const fingers = this.fingers(x,string.pitch,open)
+
     // The short movement at contact and slow reopening have separate clocks.
     // Still holds the center steady while retaining the change in damping.
-    this.sweep ??= knobs.sweep
-    this.sweep += .004*(knobs.sweep-this.sweep)
+    this.sweep ??= knobs.sweep ?? 0
+    this.sweep += .004*((knobs.sweep ?? this.sweep)-this.sweep)
     const contact = Math.exp(-this.age/.013)
-    const open = 1-Math.exp(-1.8*this.age/string.length)
     const hz = this.center*(1-.32*this.sweep*contact+.44*Math.abs(this.sweep)*open)
     const width = .032+.67*(1-contact)**3+.25*open
-    const puff = 1.2*knobs.puff*Math.exp(-this.age/.00065)*Math.tanh(19*edge)
+    const puff = 1.2*(knobs.puff ?? 0)*Math.exp(-this.age/.00065)*Math.tanh(19*edge)
     const pressure = Math.tanh(1.6*x+.22)-Math.tanh(.22)
     const y = this.band.tick(puff+(1-.30*contact)*pressure,hz,width)
     this.age += 1/RATE
@@ -160,8 +185,8 @@ class Cavity {
     const mid = y+.98*low
     this.midDC += .004*(mid-this.midDC)
     this.sideDC += .004*(low-this.sideDC)
-    this.side = .075*open*(low-this.sideDC)
-    return .32*(mid-this.midDC)
+    this.side = this.follow*this.stringSide + (1-this.follow)*.075*open*(low-this.sideDC)
+    return this.follow*fingers + (1-this.follow)*.32*(mid-this.midDC)
   }
 }
 
@@ -229,7 +254,7 @@ class StringVoices {
     const gain = .93/Math.sqrt(.022 + this.press)
     const x = input*gain
     const glass = Number(knobs.bend!==undefined)
-    const mouth = Number(knobs.sweep!==undefined)
+    const mouth = Number(knobs.sweep!==undefined || knobs.edge!==undefined)
     this.crystalMix ??= glass
     this.cavityMix ??= mouth
     this.crystalMix += clamp(glass-this.crystalMix,-.004,.004)

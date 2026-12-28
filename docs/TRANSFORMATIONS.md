@@ -218,16 +218,19 @@ water. See [Phillips et al.](https://doi.org/10.1038/s41598-018-27913-0) and the
 The guitar mapping is an artistic choice. The player offers four different ways of making
 the sound respond to the hands.
 
-**Moving cavity.** Cavity is the default. A sharp change in the string makes a brief puff.
-The puff and the continuing string drive one resonant filter. The first 24 ms of the pick
-set its center near twice the estimated pitch, limited to 410–1800 Hz. An uncertain estimate
-gives 900 Hz. The whole signal waits 24 ms for this estimate. Bends then pass through in
-the string waveform. The filter gradually broadens and its stereo image widens.
+**Moving cavity.** Cavity starts with **Motion** set to **Your bend**. The string drives a
+resonance that follows the estimated fundamental. The player supplies the pitch movement.
+**Pick edge** sets the strength of a short octave component derived from the string. The
+note gradually widens as its upper partials come through. **Spread time** sets the pace.
+The processor delays the signal by 24 ms for pitch analysis. Reverb starts at zero.
 
-**Motion** sets the initial direction of the resonance. Rise starts below the center and
-Fall starts above it. Both then move up slowly. Still holds the center fixed for the note
-while retaining the changes in damping and stereo width. **Puff** scales the initial push.
-**Spread time** sets the pace of the slower movement. Reverb starts at zero.
+The three other choices for Motion use a pressure pulse from the pick. **Puff** sets its
+strength. The first 24 ms of the pick set a center near twice the estimated pitch, limited to
+410–1800 Hz. An uncertain estimate gives 900 Hz. Rise starts below that center and Fall
+starts above it. Both then move up slowly. Still holds the center fixed for the note while
+retaining the changes in damping and stereo width. All three pass the played bend through.
+To hear a note with its original pitch movement removed, use the
+[single-note comparison](LIQUID_GUITAR.md#separating-the-bend-from-the-tone).
 
 **Ringing glass.** Crystal measures one pitch, the strength of the string
 and the sharpness of the pick. These drive the entire sound of thirteen ringing modes. Several

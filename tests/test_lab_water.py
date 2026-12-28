@@ -13,7 +13,7 @@ import wave
 
 import numpy as np
 
-from research import water
+from research import bend, water
 
 
 def run_js(body, dry):
@@ -42,6 +42,28 @@ process.stdout.write(Buffer.from(y.buffer))
 def pluck():
     t = np.arange(24000)/48000
     return np.pad(.2 * np.sin(2*np.pi*330*t)*np.exp(-3*t), (4800, 0))
+
+
+class BendTest(unittest.TestCase):
+    def test_removing_the_bend_keeps_the_attack_and_the_evolving_partial_levels(self):
+        t = np.arange(28800)/48000
+        f = 352 + 37*np.sin(np.pi*np.clip((t-.1)/.35, 0, 1))**2
+        phase = np.cumsum(f)*2*np.pi/48000
+        level = .18-.2*t
+        x = level*(np.cos(phase) + .27*np.cos(2*phase+.4))
+        hz = bend.contour(x, 370, .035, .55)
+        np.testing.assert_allclose(hz, f, atol=.1)
+        np.testing.assert_array_equal(bend.retune(x, hz, hz), x)
+
+        y = bend.retune(x, hz, hz[0])
+        np.testing.assert_array_equal(y[:1680], x[:1680])
+        np.testing.assert_allclose(bend.contour(y, 352, .055, .545), 352, atol=.1)
+        for start in (3840, 12000, 21120):
+            window = np.hanning(3840)
+            segment = y[start:start+len(window)]
+            spectrum = 2*abs(np.fft.rfft(segment*window, 48000))/window.sum()
+            self.assertAlmostEqual(spectrum[352], level[start+1920], delta=.001)
+            self.assertAlmostEqual(spectrum[704]/spectrum[352], .27, delta=.002)
 
 
 class WaterTest(unittest.TestCase):
@@ -114,12 +136,22 @@ class WaterTest(unittest.TestCase):
             peak = np.argmax(abs(np.fft.rfft(segment*np.hanning(len(segment)), 48000)))
             self.assertAlmostEqual(peak, expected, delta=4)
 
+    def test_your_bend_keeps_a_straight_pick_on_pitch_even_with_a_bright_edge(self):
+        soft, bright = [process(pluck(), spread=1.2, edge=e)[4800+1152:] for e in (0,100)]
+        for y in (soft, bright):
+            for start in (0, 960, 4800):
+                segment = y[start:start+900]
+                spectrum = abs(np.fft.rfft(segment*np.hanning(900), 48000))
+                self.assertAlmostEqual(np.argmax(spectrum), 330, delta=3)
+        self.assertGreater(np.linalg.norm(bright[:900]-soft[:900]), 1)
+        np.testing.assert_allclose(bright[-4800:], soft[-4800:], atol=1e-6)
+
     def test_the_filtered_string_follows_a_bend_and_stops_when_the_string_stops(self):
         t = np.arange(48000)/48000
         freq = 330 + 42*np.clip((t-.35)/.20, 0, 1)
         x = .1*np.sin(2*np.pi*np.cumsum(freq)/48000)
         x[t<.1] = x[t>.8] = 0
-        for knobs in [dict(scoop=85), dict(sweep=1, puff=65)]:
+        for knobs in [dict(scoop=85), dict(sweep=1, puff=65), dict(edge=65)]:
             y = process(x, spread=1.2, **knobs)
             for start, expected in [(.25,330),(.65,372)]:
                 segment = y[round(start*48000):round(start*48000)+3840]
@@ -171,7 +203,7 @@ class WaterTest(unittest.TestCase):
     def test_sustained_voices_widen_even_without_reverb_and_match_their_streams(self):
         x = np.pad(.1*np.sin(np.arange(72000)*2*np.pi*330/48000), (4800,0))
         for name, knobs in [('Spread', dict(scoop=85)), ('Crystal', dict(bend=35, octave=-1)),
-                            ('Cavity', dict(sweep=1, puff=65))]:
+                            ('Cavity', dict(edge=65))]:
             raw = run_js("""
 const a = new Float32Array(x.length), b = a.slice()
 new Water().process(x, a, b, voices.""" + name + """)
